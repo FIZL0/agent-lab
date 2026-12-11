@@ -5,7 +5,7 @@
 F17 made the adapter answer /events with a held live stream; test_agent_runner_adapter.py checks the lab cuts it on
 a lock, test_sleep.py checks a tiny page through a lock in chromium. Here the run page itself is opened in the /lab
 frame in headless chromium: it holds one live stream; a 5-minute lock hides it and cuts that stream on the server; it
-asks nothing of the adapter while asleep and keeps its old state; on the wake it opens a new stream by itself and
+asks the adapter for no new stream while asleep and keeps its old state; on the wake it opens a new stream by itself and
 shows the state the run has now, with no lost-connection bar. The shot goes to $LAB_SHOTS when set.
 """
 import base64
@@ -54,15 +54,16 @@ def wait_for(ok, seconds):
     return ok()
 
 
-def main() -> None:
+def main() -> bool:
+    """False when the check was skipped."""
     exe = browser()
     if not exe:
         print('no headless chromium here: run page sleep check skipped')
-        return
+        return False
     adapter = load(ROOT / 'adapters' / 'agent_runner')
     if not adapter.found():
         print(f'no agent-runner checkout at {adapter.checkout}: run page sleep check skipped')
-        return
+        return False
     # The run's state carries a mark the test moves while the page sleeps; each /events the adapter answers is counted.
     mark, asked, lock = ['before'], [0], threading.Lock()
     snapshot, answer = adapter.snapshot, adapter.answer
@@ -137,8 +138,8 @@ def main() -> None:
 
 
 if __name__ == '__main__':
-    main()
+    ran = main()
     if FAILED:
         print(f'{len(FAILED)} failed')
         sys.exit(1)
-    print('all ok')
+    print('all ok' if ran else 'skipped')
