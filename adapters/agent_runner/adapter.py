@@ -129,5 +129,41 @@ class AgentRunnerAdapter(Adapter):
         subprocess.run([sys.executable, str(MAKE), '--checkout', str(self.checkout), str(out)], check=True)
         return Path(out)
 
+    # The lab chat's hooks (lab/chat.py): the agent edits the run page in a lab worktree of the checkout, and Keep it
+    # files an agent-runner task that applies the patch.
+    plan = None  # the command that files a task (text, then its flags); None: the checkout's `run plan add F`
+
+    def origin(self) -> Path:
+        """The checkout the lab started from (point() moves `checkout` to a lab worktree)."""
+        return getattr(self, '_origin', self.checkout)
+
+    def chat_root(self) -> Path:
+        return self.origin()
+
+    def chat_dir(self, root: Path) -> Path:
+        return Path(root) / '.runner' / 'lab'
+
+    def point(self, worktree) -> None:
+        """Show the run page from this checkout (a lab worktree)."""
+        self._origin = self.origin()
+        self.checkout = Path(worktree)
+        self.page_dir = self.checkout / 'agent_runner' / 'page'
+
+    def chat_paths(self) -> list[str]:
+        return ['agent_runner/page', 'agent_runner/web_page.html']
+
+    def chat_brief(self) -> str:
+        return ('You edit the agent_runner run page in this checkout: only files under agent_runner/page/ and '
+                'agent_runner/web_page.html. Read docs/STYLE.md and the docs/style file for the area first.')
+
+    def file_task(self, title: str, patch, files: list[str], branch: str) -> tuple[bool, str]:
+        """Files `run plan add F` with a task that applies the patch; (ok, what it said)."""
+        text = (f'Lab change: {title}. Apply the patch {patch} (made in the lab chat, branch {branch}) '
+                f'with git apply, look at it in the lab at phone and wide width, and keep the page tests passing.')
+        plan = self.plan or [str(self.origin() / 'run'), 'plan', 'add', 'F']
+        r = subprocess.run([*plan, text, '--files', ','.join(files), '--pri', 'normal'], cwd=self.origin(),
+                           capture_output=True, text=True)
+        return r.returncode == 0, (r.stdout or r.stderr).strip()
+
 
 ADAPTER = AgentRunnerAdapter()

@@ -1,0 +1,33 @@
+<aside id="chat"><div id="lines"></div><form id="say"><textarea id="text" rows="3"
+ placeholder="Ask for a change"></textarea><div><button type="button" id="tapb">tap</button>
+ <button>Send</button> <button type="button" id="keep">Keep it</button></div></form></aside>
+<style>body{flex-direction:row!important}body>div#lab{flex:1;display:flex;flex-direction:column;min-width:0}
+#chat{width:340px;display:flex;flex-direction:column;background:var(--bar);border-left:1px solid var(--line)}
+#lines{flex:1;overflow:auto;padding:6px}#lines p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#lines .tap,#lines .lab{opacity:.7}#lines .person{font-weight:bold}
+#say{padding:6px;border-top:1px solid var(--line)}
+#say textarea{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px}
+#say button{font:inherit;padding:4px 10px;color:inherit;background:none;border:1px solid var(--line);border-radius:6px}
+#tapb.on{border-color:var(--accent);color:var(--accent)}
+@media (max-width:700px){body{flex-direction:column!important}
+ #chat{width:auto;height:40vh;border-left:0;border-top:1px solid var(--line)}}</style><script>
+let tapping=false;const fr=document.getElementById('f');
+function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
+function where(e){const p=[];for(let n=e;n&&n.nodeType===1&&n.tagName!=='BODY';n=n.parentElement){
+ let s=n.tagName.toLowerCase();if(n.id){p.unshift(s+'#'+n.id);break;}
+ const c=[...n.classList].slice(0,2);if(c.length)s+='.'+c.join('.');p.unshift(s);}return p.join(' > ');}
+function hook(){const d=fr.contentDocument;if(!d)return;d.addEventListener('click',ev=>{if(!tapping)return;
+ ev.preventDefault();ev.stopPropagation();const e=ev.target,r=e.getBoundingClientRect();
+ post('/lab/chat/tap',{path:where(e),text:(e.innerText||'').slice(0,200),
+  rect:{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height)},
+  width:fr.contentWindow.innerWidth});tapping=false;tb.classList.remove('on');},true);}
+fr.addEventListener('load',hook);hook();
+const tb=document.getElementById('tapb');tb.onclick=()=>{tapping=!tapping;tb.classList.toggle('on',tapping);};
+document.getElementById('say').onsubmit=ev=>{ev.preventDefault();const t=document.getElementById('text');
+ if(t.value.trim())post('/lab/chat/say',{text:t.value});t.value='';};
+document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
+let n=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();if(l.length!==n){n=l.length;
+ const box=document.getElementById('lines');box.replaceChildren(...l.map(x=>{const p=document.createElement('p');
+ p.className=x.who;p.textContent=(x.who==='person'?'You: ':x.who==='agent'?'Agent: ':'')+x.text;return p;}));
+ box.scrollTop=box.scrollHeight;}}catch(e){}setTimeout(lines,700);}lines();
+</script>
