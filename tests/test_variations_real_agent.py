@@ -10,6 +10,8 @@ It costs three real model turns (a few minutes), so it runs only with LAB_REAL_A
 
 It passes when the three variations are ready, each changed the page in its own worktree, the lab saw a screenshot asked
 for from each variation's agent (GET /lab/view/screen, which only lab.view asks for), and a screenshot file exists.
+B4: each variation's screenshot differs from one of the original page: its agent saw its own variation, not the
+person's frame (which shows the original).
 """
 import json
 import os
@@ -97,6 +99,14 @@ def main() -> None:
                 png = shot.is_file() and shot.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
                 check(png, f"variation {name}'s agent took a screenshot with lab.view (shot.png in its worktree)",
                       v['said'])
+            # B4: each variation's agent saw its own variation's page, not the chat's original one
+            original = view.shot(c.url, str(tmp / 'original.png'))
+            first = Path(original['file']).read_bytes()
+            for name in made:
+                shot = Path(st[name]['worktree']) / 'shot.png'
+                check(shot.is_file() and shot.read_bytes() != first,
+                      f"variation {name}'s screenshot differs from the original's (it shows its own variation)",
+                      st[name]['said'])
             # the asks carry no worktree, so this counts them; the shot.png above tells the variations apart
             check(len(asked) >= len(made), f'the lab saw at least one screen ask per variation ({len(asked)} asks)',
                   said)

@@ -7,6 +7,8 @@
 
 URL is the lab chat's address (http://127.0.0.1:8791, with or without /lab...?t=<token>). The agent uses this to see
 what the person sees, before and after it edits the page; the person's frame reloads by itself after an edit.
+A variation's agent is given its variation's address instead (.../lab/chat/variation/<name>/?t=<token>): the view
+opens that variation's page, with the person's screen (width, height, scroll), not the frame's page.
 
 - The person's screen: the lab chat page (lab/view.js) tells the lab what its frame shows: the layout (phone, tablet,
   wide) and width, the page's address (so a #task-ID link is kept) and scroll, light or dark, and the elements
@@ -32,6 +34,7 @@ import base64
 import fcntl
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -349,11 +352,19 @@ def get_screen(base: str, token: str) -> dict:
         return json.loads(r.read())
 
 
-def page_url(base: str, token: str, path: str) -> str:
+def page_prefix(url: str) -> str:
+    """Where the page is served from in this lab address: '/lab/chat/variation/<name>' for a variation's own page
+    (each variation's agent is given that address), '' for the page the person's frame shows."""
+    u = urlsplit(url if '://' in url else 'http://' + url)
+    m = re.match(r'(/lab/chat/variation/[^/]+)', u.path)
+    return m.group(1) if m else ''
+
+
+def page_url(base: str, token: str, path: str, prefix: str = '') -> str:
     """The page's address in the lab with the token in its query (the person's own token taken out)."""
     u = urlsplit(path if path.startswith('/') else '/' + path)
     q = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k != 't'] + [('t', token)]
-    return base + urlunsplit(('', '', u.path, urlencode(q), u.fragment))
+    return base + prefix + urlunsplit(('', '', u.path, urlencode(q), u.fragment))
 
 
 # The page's own frame times, kept from now on: the gap between two animation frames is how long a frame took.
@@ -361,10 +372,12 @@ FRAMES_JS = ('(function(){window.__labFrames=[];const f=t=>{__labFrames.push(t);
              'requestAnimationFrame(f);return performance.now()})()')
 
 
-def open_screen(b: Browser, base: str, token: str, s: dict, replay: bool = False, taps=(), wait: float = 0.0) -> None:
-    """Open the person's screen in this browser: same width, height, colour scheme, page address and scroll."""
+def open_screen(b: Browser, base: str, token: str, s: dict, replay: bool = False, taps=(), wait: float = 0.0,
+                prefix: str = '') -> None:
+    """Open the person's screen in this browser: same width, height, colour scheme, page address and scroll (under
+    `prefix`: a variation's own page instead of the frame's)."""
     b.open(s['width'], s['height'], s.get('dark', False))
-    b.go(page_url(base, token, s.get('path') or '/'))
+    b.go(page_url(base, token, s.get('path') or '/', prefix))
     b.pump(SETTLE)
     x, y = (list(s.get('scroll') or [0, 0]) + [0, 0])[:2]
     if x or y:
@@ -395,7 +408,7 @@ def shot(url: str, out: str | None = None, token: str | None = None, screen: dic
         file = file.with_suffix('.png')
     file.parent.mkdir(parents=True, exist_ok=True)
     with Browser(exe, s.get('dark', False)) as b:
-        open_screen(b, base, token, s, replay, taps, wait)
+        open_screen(b, base, token, s, replay, taps, wait, page_prefix(url))
         data = b.shot()
     file.write_bytes(data)
     w, h = png_size(data) or (0, 0)
@@ -413,7 +426,7 @@ def record(url: str, tap: str, seconds: float = 1.5, out: str | None = None, tok
     folder = out_place(out, 'record')
     folder.mkdir(parents=True, exist_ok=True)
     with Browser(exe, s.get('dark', False)) as b:
-        open_screen(b, base, token, s, replay, taps)
+        open_screen(b, base, token, s, replay, taps, prefix=page_prefix(url))
         b.events = []
         b.call('Page.startScreencast', format='jpeg', quality=80, everyNthFrame=1,
                maxWidth=s['width'], maxHeight=s['height'])
@@ -491,13 +504,13 @@ def main(argv: list[str]) -> int:
         return 0
     try:
         if a.what == 'shot':
-            got = shot(base, a.out, token, s, a.replay, a.tap, a.wait)
+            got = shot(a.url, a.out, token, s, a.replay, a.tap, a.wait)  # a.url: a variation's page keeps its prefix
             print(f"{got['file']} ({got['width']}x{got['height']}, {s['path']})")
         else:
             if not a.tap:
                 print('record needs --tap SEL: the element whose tap is recorded', file=sys.stderr)
                 return 2
-            print(record_lines(record(base, a.tap[-1], a.seconds, a.out, token, s, a.replay, a.tap[:-1])))
+            print(record_lines(record(a.url, a.tap[-1], a.seconds, a.out, token, s, a.replay, a.tap[:-1])))
         return 0
     except (RuntimeError, LookupError, TimeoutError, EOFError, OSError) as e:
         print(f'the view failed: {e}', file=sys.stderr)
