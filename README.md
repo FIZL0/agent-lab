@@ -9,6 +9,8 @@ reaches or changes the project's real state. agent-runner is its first user (its
 The lab can fake the page going to the background: leave the tab or lock the phone for a chosen time, then wake.
 `python3 -m lab.sleep URL` does it from a command line, for the chat's agent.
 
+The lab chat's agent can see the person's screen in a headless browser of its own: `python3 -m lab.view URL shot` takes a screenshot at the person's width, page address and scroll; `python3 -m lab.view URL record --tap SEL` taps an element and keeps every frame painted after it, and lists the long frames (a stutter). `python3 -m lab.view URL screen` prints what the person's frame shows. When the agent edits the page, the person's frame reloads by itself.
+
 To start the lab, run `python3 -m lab --adapter PATH` from the agent-lab folder. PATH is the project's adapter.py, or
 the folder that holds it. Add `--chat` for the lab chat. `--port N` sets the port: 8790 by default, or 8791 with
 `--chat`; 0 picks a free port. `--bind ADDR` sets the address, 127.0.0.1 by default. It prints the URL to open.
@@ -45,4 +47,4 @@ ADAPTER = Adapter(
 For more, subclass `Adapter`. agent-runner's adapter, `adapters/agent_runner/`, is a full one. The lab core holds
 nothing about any one project.
 
-Status: the lab, the lab chat, the sleep fake, the example project and agent-runner's adapter are in. `python3 -m lab` starts them.
+Status: the lab, the lab chat, the sleep fake, the agent's view, the example project and agent-runner's adapter are in. `python3 -m lab` starts them.
