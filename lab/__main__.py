@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from lab import chat as lab_chat
 from lab import server
+from lab import variations as lab_variations
 from lab.adapter import load
 
 PORTS = {False: 8790, True: 8791}  # the default port of the lab, and of the lab chat
@@ -45,8 +46,8 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         if a.chat:
-            srv, _ = lab_chat.serve(adapter, port, a.bind, a.token,
-                                    lab_chat.Chat(adapter, agent=shlex.split(a.agent)))
+            srv, _, _ = lab_variations.serve(adapter, port, a.bind, a.token,  # the chat, with its variations
+                                             lab_chat.Chat(adapter, agent=shlex.split(a.agent)))
         else:
             srv = server.serve(adapter, port, a.bind, a.token)
     except OSError as e:  # the port is taken, or the address is not this machine's
