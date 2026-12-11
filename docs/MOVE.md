@@ -10,7 +10,7 @@ Short answer:
 - The move is: core talks to an **adapter** (page files, snapshot, fake answers); agent-runner's adapter wraps `web`.
 - `web_lab.py` (the run page's proxy to the lab) is agent-runner-only and stays in agent-runner.
 
-Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in runner-lab or agent-runner, see the end);
+Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in runner-lab's `adapters/agent-runner/`, per AGENTS.md's layout);
 **stays** = remains in agent-runner.
 
 ## tools/lab.py
@@ -27,6 +27,7 @@ Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in run
 | `FRAME`, `frame_html()` | core | pure HTML/JS: width buttons, iframe at `/?t=TOKEN`, polls `/lab/print`. The iframe's start URL is an adapter setting |
 | `serve()` | split | **core**: the `/lab` and `/lab/print` routes, the watch thread, the stop event. **adapter**: patches `W.Handler.do_GET`, calls `W.serve(TOKEN, port, bind, snap=...)`, calls `srv.snaps.fresh()` on change. Core wants an adapter that returns a server with `.stopped`, `.stop()`, `.server_address`. The `/goals` stub is a *fake answer*: **adapter** |
 | `make_fixture()` | adapter | builds the busy snapshot from agent-runner's demo project: needs `demo.make`, `state.init`, `W.run_snapshot` and knows the snapshot's keys (`queue`, `needs`, `sessions`, `concepts`, `needs_digest`). Core only gets a "make example data" hook |
+| `Lab.__init__`, inner `do_get` and `watch` of `serve()` | with their parent row | they are part of it, placed as it is |
 | `main()` | core (cli), adapter picks the project | args `--port`, `--bind`, `--fixture`, `--make-fixture`. Default port 8790 |
 
 ## tools/lab_chat.py
@@ -34,7 +35,7 @@ Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in run
 | Item | Goes to | Why / what it needs from agent-runner |
 |---|---|---|
 | `W = L.W`, `web_urls = L.web_urls`, `ROOT = L.ROOT` | adapter | lab_chat reuses lab's `web` handle and checkout root; in core both come from the adapter |
-| `__init__` of `Lab` and `Chat`, inner `do_get`, `do_post`, `watch`, `go` | with their parent row | they are part of it, placed as it is |
+| `Chat.__init__`, inner `go` of `say()`, inner `do_get` and `do_post` of `serve()` | with their parent row | they are part of it, placed as it is |
 | `AGENT` | core | `claude -p --permission-mode acceptEdits`; overridable (tests pass a fake) |
 | `PLAN` | adapter | `run plan add F`: files a task; the project's own task tool |
 | `tap_line()` | core | formats a tapped element: pure |
@@ -45,7 +46,7 @@ Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in run
 | `point()` | adapter | rebinds `W.PAGE_DIR`, `W.PAGE = W.PageFile(...)`, `web_urls.PAGE_DIR`, `web_urls.PAGE` (and `L.W.PAGE_DIR`, the same module, so no effect). This is the main thing agent-runner's `web` must offer: a way to be re-pointed at another page folder |
 | `CHAT` (HTML/CSS/JS), `chat_html()` | core | tap mode, chat lines, Keep it. Needs only the frame's ids `f`, `lab` |
 | `serve()` | split | **core**: routes `/lab/chat`, `/lab/chat/lines`, `/lab/chat/tap\|say\|keep`. **adapter**: replaces `L.page_print`, wraps `W.Handler.do_GET` and `do_POST` |
-| `_print()` | adapter | hashes `W.PAGE_DIR` and `W.PAGE.frame` (second copy of `page_print`: merge both into one core function fed by the adapter's file list) |
+| `_print()` | adapter | hashes `W.PAGE_DIR` and `W.PAGE.frame` (near copy of `page_print`, but it watches `W.PAGE.frame`, which follows `point()` into the lab worktree, where `page_print` watches the `web_page.html` beside `web.py`: merge both into one core function fed by the adapter's file list, or it watches the wrong file) |
 | `main()` | core (cli) | default port 8791 |
 
 ## agent_runner/web_lab.py
@@ -62,6 +63,7 @@ All of it **stays in agent-runner**: it is the run page's own proxy, so a phone 
 | `LAB_TOKEN`, `COOKIE`, `SCRIPT`, `HOP` | stays | `LAB_TOKEN` must equal the core's `TOKEN`; `SCRIPT` is the new launch path |
 | `root()` | stays | `state.C.root` |
 | `here()` | stays | checks `tools/lab_chat.py` and `agent_runner/web.py` exist; points at the new launch after the move |
+| `_lock`, `_lab` | stays | the running labs, one per checkout (`Popen`, port) |
 | `start()`, `stop_all()` | stays | `subprocess`, `atexit` |
 | `rewrite()` | stays | the lab's address forms (above) |
 | `cookie_ok()`, `lab_key()` | stays | `h.server.token`, `h.headers` |
@@ -87,7 +89,7 @@ All of it **stays in agent-runner**: it is the run page's own proxy, so a phone 
 | `test_lab_chat.py` | core, with the agent-runner adapter | tap, say with a fake agent, reload, Keep it, patch, task filed. Needs a git repo and a fake `plan` |
 | `test_lab_shots.py` | core, with the agent-runner adapter | screenshots at 3 widths via `agent_runner.shot`: needs a shot tool from the adapter |
 | (small helpers `get`, `post`, `check`, `main` inside these tests) | go with their test file | |
-| `test_lab_proxy.py` | stays | tests `web_lab` through `W.serve` |
+| `test_lab_proxy.py` | stays | tests `web_lab` through `W.serve`, but starts the real lab (`tools/lab_chat.py`) and imports `tools/lab.py` for `lab.TOKEN`: after the move it must follow `SCRIPT` to runner-lab and take the token from there |
 | `test_web_lab.py` | stays | tests `web_lab.target` only |
 | `tests/fixtures/lab/busy.json` | adapter | agent-runner's snapshot shape |
 
