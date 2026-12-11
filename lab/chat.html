@@ -1,33 +1,81 @@
-<aside id="chat"><div id="lines"></div><form id="say"><textarea id="text" rows="3"
- placeholder="Ask for a change"></textarea><div><button type="button" id="tapb">tap</button>
- <button>Send</button> <button type="button" id="keep">Keep it</button></div></form></aside>
-<style>body{flex-direction:row!important}body>div#lab{flex:1;display:flex;flex-direction:column;min-width:0}
-#chat{width:340px;display:flex;flex-direction:column;background:var(--bar);border-left:1px solid var(--line)}
-#lines{flex:1;overflow:auto;padding:6px}#lines p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-#lines .tap,#lines .lab{opacity:.7}#lines .person{font-weight:bold}
-#say{padding:6px;border-top:1px solid var(--line)}
-#say textarea{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px}
-#say button{font:inherit;padding:4px 10px;color:inherit;background:none;border:1px solid var(--line);border-radius:6px}
-#tapb.on{border-color:var(--accent);color:var(--accent)}
-@media (max-width:700px){body{flex-direction:column!important}
- #chat{width:auto;height:40vh;border-left:0;border-top:1px solid var(--line)}}</style><script>
-let tapping=false;const fr=document.getElementById('f');
+<aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
+<div id="lines"></div><p id="busy" hidden>The agent is at work&hellip;</p>
+<form id="say"><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
+<button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
+<button type="button" id="mic" title="Say it: the words go into the box" hidden>Mic</button>
+<button type="button" id="keep" title="Keep this change">Keep it</button><span class="gap"></span>
+<button id="send">Send</button></div></form></aside>
+<style>/*CHAT_TOKENS*/
+body>div#lab{flex:1;display:flex;flex-direction:column;min-width:0;height:100vh}
+body.chatting>div#lab{margin-right:360px}
+#chatb{font:inherit;padding:4px 10px;margin-left:auto;border-radius:var(--r-m);border:1px solid var(--line2);background:var(--surface);color:var(--fg)}
+#chatb.open{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+#chat{position:fixed;top:0;right:0;bottom:0;width:360px;z-index:5;display:none;flex-direction:column;
+ background:var(--side);color:var(--fg);font:var(--fs-b)/1.5 var(--sans);border-left:1px solid var(--line);box-shadow:0 0 24px var(--shadow)}
+#chat.open{display:flex}
+#chat header{display:flex;align-items:center;padding:var(--s2) var(--s3);border-bottom:1px solid var(--line)}
+#chat header b{flex:1;font:600 var(--fs-l) var(--serif)}
+#chat button{font:var(--fs-n) var(--sans);min-height:36px;padding:0 var(--s3);border-radius:var(--r-m);border:1px solid var(--line2);background:var(--surface);color:var(--fg);cursor:pointer}
+#chatx{border:0!important;background:none!important;font-size:var(--fs-l)!important;min-width:var(--tap)}
+#lines{flex:1;overflow:auto;padding:var(--s3);display:flex;flex-direction:column;gap:var(--s2)}
+#lines p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#lines .person{align-self:flex-end;max-width:85%;background:var(--bubble);padding:var(--s2) var(--s3);border-radius:var(--r-l)}
+#lines .agent{font-family:var(--serif)}
+#lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}
+#busy{margin:0;padding:0 var(--s3) var(--s2);color:var(--muted);font-size:var(--fs-m)}
+#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
+#say textarea{display:block;width:100%;box-sizing:border-box;resize:none;font:var(--fs-b)/1.4 var(--mono);color:var(--fg);background:none;border:0;outline:0;padding:var(--s1) var(--s2)}
+#say textarea::placeholder{color:var(--faint)}
+#say .row{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}#say .gap{flex:1}
+#chat #send{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+#chat #tapb.on,#chat #mic.on{border-color:var(--accent);color:var(--accent)}
+@media (max-width:759px){#chat{width:100%;border-left:0}body.chatting>div#lab{margin-right:0}}</style><script>
+let tapping=false;const fr=document.getElementById('f'),side=document.getElementById('chat');
 function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
+/* the sidebar: a Chat button in the lab's bar opens and closes it; open at first on a wide window, closed on a narrow one */
+const cb=document.createElement('button');cb.id='chatb';cb.type='button';cb.textContent='Chat';
+document.querySelector('nav').appendChild(cb);
+function chatOpen(on){side.classList.toggle('open',on);cb.classList.toggle('open',on);
+ document.body.classList.toggle('chatting',on);if(on)document.getElementById('lines').scrollTop=1e9;}
+cb.onclick=()=>chatOpen(!side.classList.contains('open'));
+document.getElementById('chatx').onclick=()=>chatOpen(false);
+chatOpen(window.innerWidth>=760);
+/* a tap: the selector path for the agent; the element's words, the layout and the part of the page it is in for the person */
 function where(e){const p=[];for(let n=e;n&&n.nodeType===1&&n.tagName!=='BODY';n=n.parentElement){
  let s=n.tagName.toLowerCase();if(n.id){p.unshift(s+'#'+n.id);break;}
  const c=[...n.classList].slice(0,2);if(c.length)s+='.'+c.join('.');p.unshift(s);}return p.join(' > ');}
+function words(e){return (e.getAttribute('aria-label')||e.getAttribute('title')||e.getAttribute('alt')||
+ (e.innerText||'').trim()||e.getAttribute('placeholder')||'').replace(/\s+/g,' ').slice(0,80);}
+function part(e){const d=e.ownerDocument;for(let n=e.parentElement;n&&n.nodeType===1;n=n.parentElement){
+ const l=n.getAttribute('aria-label');if(l)return l;
+ const h=n.querySelector(':scope>h1,:scope>h2,:scope>h3,:scope>header h1,:scope>header h2,:scope>header h3');
+ if(h&&!h.contains(e)&&h.innerText.trim())return h.innerText.trim();}
+ const h=d.querySelector('h1,h2');return ((h&&h.innerText.trim())||d.title||'').replace(/\s+/g,' ').slice(0,80);}
 function hook(){const d=fr.contentDocument;if(!d)return;d.addEventListener('click',ev=>{if(!tapping)return;
  ev.preventDefault();ev.stopPropagation();const e=ev.target,r=e.getBoundingClientRect();
- post('/lab/chat/tap',{path:where(e),text:(e.innerText||'').slice(0,200),
+ post('/lab/chat/tap',{path:where(e),text:(e.innerText||'').slice(0,200),label:words(e),part:part(e),
+  layout:localStorage.labWidth||'',
   rect:{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height)},
   width:fr.contentWindow.innerWidth});tapping=false;tb.classList.remove('on');},true);}
 fr.addEventListener('load',hook);hook();
 const tb=document.getElementById('tapb');tb.onclick=()=>{tapping=!tapping;tb.classList.toggle('on',tapping);};
-document.getElementById('say').onsubmit=ev=>{ev.preventDefault();const t=document.getElementById('text');
- if(t.value.trim())post('/lab/chat/say',{text:t.value});t.value='';};
+/* dictation, as the run page's mic: the browser's speech recognition puts the words in the box to edit; nothing is sent */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition,mic=document.getElementById('mic'),box=document.getElementById('text');
+let rec=null;
+if(SR&&window.isSecureContext!==false){mic.hidden=false;mic.onclick=()=>{if(rec){rec.stop();return;}
+ const base=box.value?box.value.replace(/\s*$/,' '):'';rec=new SR();rec.lang=navigator.language||'en';
+ rec.continuous=true;rec.interimResults=true;
+ rec.onresult=ev=>{let w='';for(const r of ev.results)w+=r[0].transcript;box.value=base+w;};
+ rec.onend=rec.onerror=()=>{rec=null;mic.classList.remove('on');};
+ try{rec.start();mic.classList.add('on');}catch(e){rec=null;}};}
+document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec)rec.stop();
+ if(box.value.trim())post('/lab/chat/say',{text:box.value});box.value='';};
+box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))document.getElementById('say').requestSubmit();});
 document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
-let n=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();if(l.length!==n){n=l.length;
- const box=document.getElementById('lines');box.replaceChildren(...l.map(x=>{const p=document.createElement('p');
- p.className=x.who;p.textContent=(x.who==='person'?'You: ':x.who==='agent'?'Agent: ':'')+x.text;return p;}));
- box.scrollTop=box.scrollHeight;}}catch(e){}setTimeout(lines,700);}lines();
+let seenLines=-1;async function lines(){try{const s=await (await fetch('/lab/chat/state')).json(),l=s.lines;
+ document.getElementById('busy').hidden=!s.busy;
+ if(l.length!==seenLines){seenLines=l.length;
+ const out=document.getElementById('lines');out.replaceChildren(...l.map(x=>{const p=document.createElement('p');
+ p.className=x.who;p.textContent=(x.who==='agent'?'Agent: ':'')+x.text;return p;}));
+ out.scrollTop=out.scrollHeight;}}catch(e){}setTimeout(lines,700);}lines();
 </script>

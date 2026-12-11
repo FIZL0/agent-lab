@@ -4,8 +4,11 @@
     python3 -m lab.chat --adapter examples/hello [--port N] [--bind ADDR] [--token T] [--agent CMD]
     open the printed /lab/chat URL
 
-- Tap: switch on "tap", tap an element on the page, and it goes into the chat with where it is (a selector path,
-  its text, its box) and the page width.
+- The chat is a sidebar in agent-runner's look (its dark theme and fonts, read from its install: lab/chat_style.py),
+  opened and closed by the Chat button in the lab's bar; closed at first on a narrow window. Its mic puts spoken words
+  in the box, as the run page's does.
+- Tap: switch on "tap", tap an element on the page, and the chat says it in plain words (`Tapped: "Send" on the Phone
+  layout of Needs you`); the agent gets where it is too (a selector path, its text, its box) and the page width.
 - Say: what you write (with the tapped elements) goes to an agent (`claude -p`) working in a lab worktree of the
   project (a git worktree on a lab/* branch); the lab then shows that worktree's page, so the page reloads when the
   agent edits it.
@@ -38,7 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:  # so `python3 lab/chat.py` finds the lab package too
     sys.path.insert(0, str(ROOT))
 
-from lab import server  # noqa: E402
+from lab import chat_style, server  # noqa: E402
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
 AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits']  # the agent; the prompt goes last
@@ -53,6 +56,29 @@ def tap_line(t: dict) -> str:
     box = f"{r.get('x', 0)},{r.get('y', 0)} {r.get('w', 0)}x{r.get('h', 0)}"
     return (f"Tapped {t.get('path', '?')}" + (f' "{text}"' if text else '') +
             f" at {box}, page width {t.get('width', '?')}px")
+
+
+def layout_name(t: dict) -> str:
+    """The lab width the tap was made at, as the person calls it: Phone, Tablet, Wide."""
+    k = str(t.get('layout') or '')
+    if k not in server.WIDTHS:  # not said: the width nearest the frame's
+        try:
+            w = float(t.get('width'))
+        except (TypeError, ValueError):
+            return ''
+        k = min(server.WIDTHS, key=lambda n: abs(server.WIDTHS[n] - w))
+    return k.capitalize()
+
+
+def plain_tap(t: dict) -> str:
+    """The tap in the person's words: what they tapped, on which layout, of which part of the page."""
+    label = ' '.join(str(t.get('label') or '').split())[:80]
+    part = ' '.join(str(t.get('part') or '').split())[:80]
+    layout = layout_name(t)
+    where = (f'{layout} layout' if layout else 'the page') + (f' of {part}' if part else '')
+    if label and label != part:
+        return f'Tapped: "{label}" on the {where}' if layout else f'Tapped: "{label}" on {where}'
+    return f'Tapped: {where}'
 
 
 def git(*args, cwd: Path, check: bool = True) -> str:
@@ -112,9 +138,10 @@ class Chat:
             self.lines.append({'who': who, 'text': text, 'at': int(time.time())})
 
     def tap(self, t: dict) -> str:
-        line = tap_line(t)
+        """A tap: the person sees it in plain words; the selector detail goes only to the agent's prompt."""
+        detail, line = tap_line(t), plain_tap(t)
         with self.lock:
-            self.taps.append(line)
+            self.taps.append(f'{detail} ({line[len("Tapped: "):]})')
         self.add('tap', line)
         return line
 
@@ -224,7 +251,8 @@ def chat_html(name: str = 'project', token: str = server.TOKEN) -> str:
     page = server.frame_html(name, token)
     page = page.replace('<body><nav>', '<body><div id="lab"><nav>', 1)
     page = page.replace('</main><script>', '</main></div><script>', 1)
-    return page.replace('</body>', CHAT_HTML.read_text(encoding='utf-8') + '</body>', 1)
+    side = CHAT_HTML.read_text(encoding='utf-8').replace('/*CHAT_TOKENS*/', chat_style.tokens(), 1)
+    return page.replace('</body>', side + '</body>', 1)
 
 
 class ChatAdapter(Adapter):
@@ -256,6 +284,9 @@ class ChatAdapter(Adapter):
         if method == 'GET' and path == '/lab/chat/lines':
             with chat.lock:
                 return Answer.of_json(list(chat.lines))
+        if method == 'GET' and path == '/lab/chat/state':
+            with chat.lock:
+                return Answer.of_json({'lines': list(chat.lines), 'busy': chat.busy})
         if path.startswith('/lab/chat/'):
             if method != 'POST':
                 return Answer.of_json({'error': 'POST only'}, 405)

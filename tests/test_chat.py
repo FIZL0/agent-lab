@@ -68,6 +68,46 @@ def until(test, seconds=10):
 check(C.tap_line({'path': 'nav > button.on', 'text': ' Needs\n you ', 'rect': {'x': 1, 'y': 2, 'w': 30, 'h': 20},
                   'width': 390}) == 'Tapped nav > button.on "Needs you" at 1,2 30x20, page width 390px',
       'a tap line says where and the width')
+check(C.plain_tap({'label': 'Send', 'part': 'Needs you', 'layout': 'phone', 'width': 390}) ==
+      'Tapped: "Send" on the Phone layout of Needs you', 'a tap in plain words: what, which layout, which part')
+check(C.plain_tap({'label': 'Needs you', 'part': 'Needs you', 'layout': 'phone'}) == 'Tapped: Phone layout of Needs you',
+      'a tap on the part itself names it once')
+check(C.plain_tap({'label': 'Go', 'width': 1200}) == 'Tapped: "Go" on the Wide layout',
+      'with no layout said, the nearest lab width names it')
+check(C.plain_tap({}) == 'Tapped: the page', 'a tap with nothing known still reads as words')
+check('>' not in C.plain_tap({'label': 'x', 'part': 'y', 'layout': 'tablet', 'path': 'nav > b'}),
+      'the plain line has no selector in it')
+
+# --- the look: agent-runner's tokens from its install, dark over light, under the sidebar's own selector
+from lab import chat_style as S  # noqa: E402
+fake_ar = Path(tempfile.mkdtemp(prefix='lab-ar-'))
+(fake_ar / 'page').mkdir()
+(fake_ar / 'page' / '010-shared.css').write_text(
+    ':root{\n  --bg:#fafafa; --accent:#c96442; --sans:"Inter",sans-serif;\n}\n'
+    '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111}}\n'
+    ':root[data-theme="dark"]{\n  --bg:#262624; --accent:#d97757; color-scheme:dark}\n')
+rule = S.tokens(fake_ar)
+check(rule.startswith('#chat,#chatb{') and '--sans:"Inter",sans-serif' in rule, 'the tokens come from the install')
+check(rule.index('--bg:#fafafa') < rule.index('--bg:#262624') and '--bg:#111' not in rule,
+      'its dark theme goes over its light one (always dark)')
+check(S.tokens(fake_ar / 'none') == '#chat,#chatb{' + S.FALLBACK + '}', 'with no agent-runner, the stand-in tokens')
+old_env = os.environ.get('AGENT_RUNNER_CHECKOUT')
+(fake_ar / 'co' / 'agent_runner').mkdir(parents=True)
+(fake_ar / 'page').rename(fake_ar / 'co' / 'agent_runner' / 'page')
+os.environ['AGENT_RUNNER_CHECKOUT'] = str(fake_ar / 'co')
+check(S.install() == fake_ar / 'co' / 'agent_runner', 'AGENT_RUNNER_CHECKOUT is looked at first')
+check('--accent:#d97757' in C.chat_html('x'), 'the chat page carries those tokens')
+if old_env is None:
+    del os.environ['AGENT_RUNNER_CHECKOUT']
+else:
+    os.environ['AGENT_RUNNER_CHECKOUT'] = old_env
+shutil.rmtree(fake_ar, ignore_errors=True)
+real = S.install()
+if real is None:
+    print('skip the installed agent-runner tokens check: no agent-runner here')
+else:
+    check('--surface:' in S.tokens(real) and '--serif:' in S.tokens(real) and S.FALLBACK not in S.tokens(real),
+          f"agent-runner's own tokens are read from {real}")
 
 tmp = Path(tempfile.mkdtemp(prefix='lab-chat-'))
 os.environ['XDG_CACHE_HOME'] = str(tmp / 'cache')  # the default place for lab worktrees and patches
@@ -87,18 +127,25 @@ try:
         check(call(f'{base}/lab/chat')[0] == 403, 'the chat page needs the token')
         status, page = call(f'{base}/lab/chat?t={T}')
         check(status == 200, '/lab/chat serves the chat page')
-        for bit in ('id="f"', 'id="chat"', 'Keep it', '/lab/chat/tap', 'data-w="phone"', f'src="/?t={T}"'):
+        for bit in ('id="f"', 'id="chat"', 'Keep it', '/lab/chat/tap', 'data-w="phone"', f'src="/?t={T}"',
+                    'id="mic"', 'SpeechRecognition', "id='chatb'", 'window.innerWidth>=760', '#chat,#chatb{'):
             check(bit in page, f'the chat page has {bit}')
+        check('/*CHAT_TOKENS*/' not in page, 'the tokens are put in')
         check('<body><div id="lab"><nav>' in page and '</main></div><script>' in page,
               'the frame is wrapped beside the chat pane')
-        status, said = call(f'{base}/lab/chat/tap?t={T}', {'path': 'main > h1#hi', 'text': 'Hello',
+        status, said = call(f'{base}/lab/chat/tap?t={T}', {'path': 'main > h1#hi', 'text': 'Hello', 'label': 'Hello',
+                                                          'part': 'Greeting', 'layout': 'phone',
                                                           'rect': {'x': 0, 'y': 40, 'w': 390, 'h': 24}, 'width': 390})
         said = json.loads(said)
-        check('main > h1#hi' in said['line'] and '390px' in said['line'], 'the tap answers with element + width')
+        check(said['line'] == 'Tapped: "Hello" on the Phone layout of Greeting', 'the tap answers in plain words')
         lines = json.loads(call(f'{base}/lab/chat/lines?t={T}')[1])
-        check(lines[-1]['who'] == 'tap' and 'width 390' in lines[-1]['text'], 'the tap is in the chat, with the width')
-        check('main > h1#hi' in chat.prompt('x') and 'only files under page/' in chat.prompt('x'),
-              "the agent's prompt carries the tapped element and the page folder")
+        check(lines[-1]['who'] == 'tap' and lines[-1]['text'] == said['line'] and
+              'h1#hi' not in json.dumps(lines), 'the chat shows the plain line, no selector')
+        state = json.loads(call(f'{base}/lab/chat/state?t={T}')[1])
+        check(state == {'lines': lines, 'busy': False}, '/lab/chat/state has the lines and whether the agent works')
+        check('main > h1#hi' in chat.prompt('x') and 'page width 390px' in chat.prompt('x') and
+              'Phone layout of Greeting' in chat.prompt('x') and 'only files under page/' in chat.prompt('x'),
+              "the agent's prompt carries the selector detail, the plain words and the page folder")
         check(chat.url == f'{base}/lab?t={T}', 'the chat knows its lab URL')
         sleep_tool = C.SLEEP
         C.SLEEP = tmp / 'no-sleep.py'
@@ -191,7 +238,7 @@ try:
         # then an ask typed and sent (element.click() and requestSubmit() fire the same events a person's do)
         (web / 'page' / 'index.html').write_text(
             '<!doctype html><html><body><main><h1 id="hi">Hello <b class="w big">there</b></h1></main><script>'
-            'fetch("/ping");'
+            'fetch("/ping?open="+parent.document.getElementById("chat").classList.contains("open"));'
             'if(!sessionStorage.played){sessionStorage.played=1;setTimeout(()=>{const P=parent.document;'
             'document.querySelector("#hi b").click();P.getElementById("tapb").click();'
             'document.querySelector("#hi b").click();'
@@ -200,8 +247,11 @@ try:
             '</script></body></html>\n')
         repo(web)
         pinged = []
-        page = Adapter(name='web', page_dir=web / 'page', answers={'/ping': lambda a, r: pinged.append(1) or {}})
-        agent = [sys.executable, '-c', 'open("page/index.html", "a").write("<!-- lab -->\\n"); print("blue now")']
+        page = Adapter(name='web', page_dir=web / 'page',
+                       answers={'/ping': lambda a, r: pinged.append(r.query.get('open')) or {}})
+        told = tmp / 'prompt.txt'  # the fake agent writes down the prompt it was given
+        agent = [sys.executable, '-c', 'import sys; open(sys.argv[1], "w").write(sys.argv[-1]); '
+                 'open("page/index.html", "a").write("<!-- lab -->\\n"); print("blue now")', str(told)]
         srv, chat = C.serve(page, port=0, chat=C.Chat(page, agent=agent))
         browser = subprocess.Popen([chromium, '--headless', '--no-sandbox', '--disable-gpu',
                                     f'--user-data-dir={tmp / "profile"}', '--window-size=1280,900',
@@ -211,16 +261,45 @@ try:
             if not until(lambda: pinged, 30):
                 print('skip the browser tap check: chromium did not open the frame in 30s')
             else:
+                check(pinged[0] == 'true', f'on a wide window the chat sidebar is open at first: {pinged[:1]}')
                 check(until(lambda: any(ln['who'] == 'agent' for ln in chat.lines), 20),
                       'in chromium the chat page sent the ask to the agent')
                 taps = [ln['text'] for ln in chat.lines if ln['who'] == 'tap']
                 check(len(taps) == 1, 'a click with tap off is not a tap; one with tap on is (one tap line)')
-                check(bool(taps) and taps[0].startswith('Tapped h1#hi > b.w.big "there" at ') and
-                      'page width 390px' in taps[0], f'the tap names the element and the frame width: {taps[:1]}')
+                check(taps == ['Tapped: "there" on the Phone layout of Hello there'],
+                      f'the person sees the tap in plain words: {taps[:1]}')
+                prompt = told.read_text() if told.is_file() else ''
+                check('Tapped h1#hi > b.w.big "there" at ' in prompt and 'page width 390px' in prompt,
+                      'the agent gets the element and the frame width')
                 said = [ln['text'] for ln in chat.lines if ln['who'] == 'person']
                 check(said == ['make it blue'], 'what was typed went to the chat')
                 n = len(pinged)
                 check(until(lambda: len(pinged) > n, 10), "in chromium the frame reloads with the agent's edit")
+        finally:
+            browser.terminate()
+            try:
+                browser.wait(10)
+            except subprocess.TimeoutExpired:
+                browser.kill()
+            srv.stop()
+        # --- on a narrow window (a phone) the sidebar is closed at first
+        (tmp / 'narrow').mkdir()
+        (tmp / 'narrow' / 'index.html').write_text(
+            '<!doctype html><html><body><script>fetch("/ping?open="+'
+            'parent.document.getElementById("chat").classList.contains("open"));</script></body></html>\n')
+        narrow = []
+        page = Adapter(name='narrow', page_dir=tmp / 'narrow',
+                       answers={'/ping': lambda a, r: narrow.append(r.query.get('open')) or {}})
+        srv, _ = C.serve(page, port=0, chat=C.Chat(page, root=tmp, agent=['true']))
+        browser = subprocess.Popen([chromium, '--headless', '--no-sandbox', '--disable-gpu',
+                                    f'--user-data-dir={tmp / "profile2"}', '--window-size=390,844',
+                                    f'http://127.0.0.1:{srv.server_address[1]}/lab/chat?t={T}'],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if not until(lambda: narrow, 30):
+                print('skip the narrow sidebar check: chromium did not open the frame in 30s')
+            else:
+                check(narrow[0] == 'false', f'on a narrow window the chat sidebar is closed at first: {narrow[:1]}')
         finally:
             browser.terminate()
             try:
