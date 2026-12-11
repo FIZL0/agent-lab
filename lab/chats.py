@@ -10,11 +10,15 @@
   a chat with no worktree yet shows the project checkout. Opening another chat switches the served page, and the
   frame reloads.
 - An agent at work in a chat that is not open goes on; its edits wait in its worktree until that chat is opened.
+- Each chat has its own variations (lab/variations.py): asked how something could look better, its agent makes a few
+  takes; the toggles show the open chat's, and a chat opened again shows the take it was showing.
 
 Routes, beside the lab chat's own (/lab/chat/lines, /tap, /say, /keep go to the open chat):
 - GET /lab/chats: the chat list, [{id, name, open, busy, branch}];
 - POST /lab/chats/new: a new chat, opened;
-- POST /lab/chats/open {"id": ...}: open that chat.
+- POST /lab/chats/open {"id": ...}: open that chat;
+- the variations' routes (/lab/chat/variations, /lab/chat/variations/more|show|keep, /lab/chat/variation/<name>/...)
+  answer for the open chat.
 """
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:  # so `python3 lab/chats.py` finds the lab package too
     sys.path.insert(0, str(ROOT))
 
-from lab import chat as lab_chat, chat_style, server  # noqa: E402
+from lab import chat as lab_chat, chat_style, server, variations as lab_variations  # noqa: E402
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
 CHATS_HTML = Path(__file__).resolve().parent / 'chats.html'
@@ -44,6 +48,17 @@ class ListedChat(lab_chat.Chat):
         self.chats = chats
         self.id = cid
         super().__init__(chats.adapter, root=chats.root, **kw)
+        self.variations = lab_variations.Variations(self)
+
+    def shown(self) -> Path:
+        """The checkout the lab shows for this chat: the variation it shows, its worktree, or the project checkout."""
+        vs = self.variations
+        name = vs.state()['showing']
+        if name != lab_variations.ORIGINAL:
+            got = vs.find(name)
+            if got is not None:
+                return Path(got['worktree'])
+        return self.worktree or self.chats.root
 
     @property
     def name(self) -> str:
@@ -117,7 +132,7 @@ class Chats:
         if chat is not None:
             with self.showing:
                 self.open = chat
-                self.show(chat.worktree or self.root)
+                self.show(chat.shown())
         return chat
 
     def listing(self) -> list[dict]:
@@ -127,8 +142,8 @@ class Chats:
 
 
 def chats_html(name: str = 'project', token: str = server.TOKEN, style=None) -> str:
-    """The lab chat's page with the chat list at the top of its sidebar."""
-    page = lab_chat.chat_html(name, token, style)
+    """The lab chat's page, with its variations' toggles, and the chat list at the top of its sidebar."""
+    page = lab_variations.variations_html(name, token, style)
     head, rest = CHATS_HTML.read_text(encoding='utf-8').split('<!--END LIST-->', 1)
     page = page.replace('<div id="lines">', head + '<div id="lines">', 1)
     return page.replace('</body>', rest + '</body>', 1)
@@ -176,8 +191,10 @@ class ChatsAdapter(Adapter):
             if chats.switch(cid) is None:
                 return Answer.of_json({'error': 'no such chat'}, 404)
             return Answer.of_json({'id': cid})
-        if path.startswith('/lab/chat/'):  # the open chat answers its own routes, as the lab chat does
-            return lab_chat.ChatAdapter(self.inner, chats.open, self.token).answer(request)
+        if path.startswith('/lab/chat/'):  # the open chat answers its own routes and its variations' routes
+            with chats.showing:
+                open_ = chats.open
+            return lab_variations.VariationsAdapter(self.inner, open_, open_.variations, self.token).answer(request)
         return self.inner.answer(request)
 
 
