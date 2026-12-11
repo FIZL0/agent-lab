@@ -21,8 +21,11 @@ function chatRows(l){const rows=document.getElementById('chatrows');
   b.onclick=()=>chatSwitch(post('/lab/chats/open',{id:c.id}));return b;}));
  const o=l.find(c=>c.open);if(o&&o.id!==openChat){const was=openChat;openChat=o.id;if(was)chatShown();}}
 function chatShown(){seenLines=-1;document.getElementById('lines').replaceChildren();
- setTimeout(()=>{seenLines=-1;},900);/* a lines answer already on its way was the last chat's */
  try{fr.contentWindow.location.reload();}catch(e){}}
+/* a lines answer asked for while another chat was open is that chat's: ask again, so the open chat's lines show */
+const chatFetch=window.fetch.bind(window);
+window.fetch=async function(u,...o){if(!String(u).startsWith('/lab/chat/lines'))return chatFetch(u,...o);
+ for(let i=0;;i++){const asked=openChat,r=await chatFetch(u,...o);if(asked===openChat||i>=3)return r;}};
 async function chatSwitch(p){try{await p;}catch(e){}chatList();}
 document.getElementById('chatnew').onclick=()=>chatSwitch(post('/lab/chats/new',{}));
 let chatTimer=0;async function chatList(){clearTimeout(chatTimer);

@@ -55,8 +55,10 @@ class ListedChat(lab_chat.Chat):
         return said if len(said) <= NAME_LEN else said[:NAME_LEN - 1].rstrip() + '…'
 
     def point(self, wt: Path) -> None:
-        if getattr(self.chats, 'open', None) is self:
-            self.chats.show(wt)
+        """Serve this worktree only while this chat is open; a chat at work in the background keeps it to itself."""
+        with self.chats.showing:
+            if self.chats.open is self:
+                self.chats.show(wt)
 
     def make_worktree(self) -> Path:
         """As the lab chat's, on a branch named for this chat too, so two chats started in one second differ."""
@@ -78,7 +80,8 @@ class Chats:
         self.root = Path(root).resolve() if root else lab_chat.project_root(adapter)
         self.page_rel = Path(adapter.page_dir).resolve().relative_to(self.root)
         self.agent = agent
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()  # the list
+        self.showing = threading.RLock()  # which chat is open and the page the lab serves for it, changed together
         self.chats: list[ListedChat] = []
         self.open: ListedChat | None = None
         self.url = ''
@@ -93,14 +96,15 @@ class Chats:
             self.adapter.page_dir = Path(wt) / self.page_rel
 
     def new(self) -> ListedChat:
-        """A new chat, opened."""
-        self.show(self.root)  # the lab chat reads the page folder's place in the checkout when it is made
-        with self.lock:
-            self.made += 1
-            chat = ListedChat(self, f'c{self.made}', agent=self.agent)
-            chat.url = self.url
-            self.chats.append(chat)
-        self.switch(chat.id)
+        """A new chat, opened: the lab serves the project checkout until its agent makes its worktree."""
+        with self.showing:
+            self.show(self.root)  # first, as the lab chat reads the page folder's place in the checkout when made
+            with self.lock:
+                self.made += 1
+                chat = ListedChat(self, f'c{self.made}', agent=self.agent)
+                chat.url = self.url
+                self.chats.append(chat)
+            self.open = chat
         return chat
 
     def get(self, cid: str) -> ListedChat | None:
@@ -111,15 +115,15 @@ class Chats:
         """Open that chat: the lab now serves its worktree (the project checkout when it has none yet)."""
         chat = self.get(cid)
         if chat is not None:
-            with self.lock:
+            with self.showing:
                 self.open = chat
-            self.show(chat.worktree or self.root)
+                self.show(chat.worktree or self.root)
         return chat
 
     def listing(self) -> list[dict]:
         with self.lock:
             chats, open_ = list(self.chats), self.open
-        return [{'id': c.id, 'name': c.name, 'open': c is open_, 'busy': c.busy, 'branch': c.branch} for c in chats]
+        return [{'id': c.id, 'name': c.name, 'open': c is open_, 'busy': c.busy} for c in chats]
 
 
 def chats_html(name: str = 'project', token: str = server.TOKEN, style=None) -> str:

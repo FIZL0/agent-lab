@@ -111,6 +111,9 @@ try:
               'the two chats have separate worktrees on separate branches')
         check(until(lambda: 'make it blue' in call(f'{base}/{q}')[1]), "the lab serves the second chat's worktree")
         check('make it red' not in call(f'{base}/{q}')[1], "the second chat's page has not the first chat's change")
+        status, said = call(f'{base}/hello{q}')
+        check(status == 200 and json.loads(said) == json.loads((proj / 'hello.json').read_text()),
+              "the open chat's page still gets the adapter's example answers")
         texts = [ln['text'] for ln in json.loads(call(f'{base}/lab/chat/lines{q}')[1])]
         check('make it blue' in texts and 'make it red' not in texts, 'the open chat shows only its own lines')
 
