@@ -15,6 +15,7 @@ import base64
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -49,9 +50,10 @@ def browser():
 
 def kind(p: dict) -> str:
     """What the person calls the picked element: a class word (card, button...), else its role, else its tag."""
-    for c in p.get('classes') or []:
+    for c in p.get('classes') or []:  # whole words of the class: 'run-card' is a card, 'tablet' no tab
+        words = re.sub(r'([a-z])([A-Z])', r'\1 \2', str(c)).lower().replace('-', ' ').replace('_', ' ').split()
         for noun in NOUNS:
-            if noun in str(c).lower():
+            if noun in words or noun + 's' in words:
                 return noun
     role = str(p.get('role') or '').lower()
     if role in NOUNS or role in ('dialog', 'link'):
@@ -240,11 +242,18 @@ def pick(chat, p: dict, shoot=crop) -> dict:
     name = chip_name(p)
     stamp = time.strftime('%Y%m%d-%H%M%S') + f'-{int(time.time() * 1000) % 1000:03d}'
     out = Path(chat.place()) / 'picks' / f'pick-{stamp}.png'
+    # the chip shows at once; until the crop is taken, a turn sent meanwhile gets its coming path
+    first = detail(p, name, f'{out} (still being taken)')
+    with chat.lock:
+        chat.taps.append(first)
+    chat.add('pick', name)
     why = shoot(page_url(chat.url), p, out) if chat.url else 'the lab URL is not known'
     shot = str(out) if not why and out.is_file() else ''
     with chat.lock:
-        chat.taps.append(detail(p, name, shot, why))
-    chat.add('pick', name)
+        for i, t in enumerate(chat.taps):
+            if t is first:
+                chat.taps[i] = detail(p, name, shot, why)
+                break
     return {'chip': name, 'selector': str(p.get('selector') or ''), 'crop': shot, 'why': why}
 
 

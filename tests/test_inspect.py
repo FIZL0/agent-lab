@@ -58,6 +58,10 @@ check(P.chip_name({'label': 'Save button', 'tag': 'button'}) == 'the Save button
 check(P.chip_name({'tag': 'h1'}) == 'the heading', 'with no words, the kind alone')
 check(P.chip_name({'tag': 'div', 'role': 'dialog', 'label': 'Settings'}) == 'the Settings dialog', 'a role names it')
 check(P.chip_name({'tag': 'blink'}) == 'the part', 'an unknown tag is a part')
+check(P.kind({'tag': 'div', 'classes': ['run-card']}) == 'card' and P.kind({'tag': 'div', 'classes': ['taskCards']}) ==
+      'card', 'a class word names the kind (run-card, taskCards)')
+check([P.kind({'tag': 'div', 'classes': [c]}) for c in ('tablet', 'arrow', 'subtitle', 'sidebar')] == ['part'] * 4,
+      'a word only inside a class name does not (tablet, arrow, subtitle, sidebar)')
 check(len(P.chip_name({'label': 'x' * 90, 'tag': 'p'})) < 60, 'a long label is cut')
 check(P.page_url('http://127.0.0.1:9/lab?t=a%20b') == 'http://127.0.0.1:9/?t=a%20b', "the page's URL from the lab's")
 d = P.detail({'selector': 'main > section.card:nth-of-type(2)', 'rect': {'x': 1, 'y': 2, 'w': 30, 'h': 20},
@@ -85,6 +89,8 @@ try:
 
     def fake(url, p, out):
         shots.append((url, p.get('selector')))
+        check(chat.lines and chat.lines[-1]['who'] == 'pick' and 'still being taken' in chat.prompt('x'),
+              'the chip shows before the crop is taken, and a turn sent meanwhile gets its coming path')
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(b'\x89PNG\r\n\x1a\n')
         return ''
@@ -160,6 +166,9 @@ try:
                       outline['h'] == round(pos['h']), 'hovering the card outlines the card', outline)
                 check(outline['size'] == f'section#needs.card  {round(pos["w"])} × {round(pos["h"])}',
                       'the outline shows the element and its size', outline['size'])
+                move(5, 5)  # out of the frame, onto the lab's bar
+                check(pipe.value(f'{BOX}.style.display') == 'none', 'leaving the frame hides the outline')
+                move(pos['x'], pos['y'])
                 if os.environ.get('LAB_SHOTS'):  # the hover outline, to look at
                     out = Path(os.environ['LAB_SHOTS']) / 'inspect-hover.png'
                     out.parent.mkdir(parents=True, exist_ok=True)
@@ -184,6 +193,7 @@ try:
                     out = Path(os.environ['LAB_SHOTS']) / 'inspect-chip.png'
                     out.write_bytes(base64.b64decode(pipe.call('Page.captureScreenshot', format='png')['data']))
                     print(f'     chip shot: {out}')
+                check(until(lambda: 'still being taken' not in chat.prompt('x'), 40), 'the crop is taken')
                 said = chat.prompt('make it look better')
                 check('selector `section#needs`' in said and 'background-color: rgb(244, 233, 225)' in said and
                       'border-radius: 12px' in said, "the agent gets the element's selector and styles", said)
@@ -196,6 +206,14 @@ try:
                 pipe.value('document.getElementById("pickb").click()')
                 pipe.value('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))')
                 check(not pipe.value('document.getElementById("pickb").classList.contains("on")'), 'Esc stops picking')
+                pipe.value('document.getElementById("pickb").click();document.getElementById("tapb").click()')
+                check(pipe.value('document.getElementById("tapb").classList.contains("on")&&'
+                                 '!document.getElementById("pickb").classList.contains("on")'),
+                      'turning Tap on turns Pick off')
+                pipe.value('document.getElementById("pickb").click()')
+                check(pipe.value('!document.getElementById("tapb").classList.contains("on")&&'
+                                 'document.getElementById("pickb").classList.contains("on")'),
+                      'and turning Pick on turns Tap off')
             finally:
                 pipe.close()
     finally:
