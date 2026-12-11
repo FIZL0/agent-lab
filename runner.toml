@@ -1,2 +1,6 @@
 [plan]
 repo = "https://github.com/FIZL0/runner-lab-plan.git"  # the plan lives in its own private repo
+
+[run]
+test = "for t in tests/test_*.py; do python3 \"$t\" || exit 1; done"  # the gate: every test file, stop at the first failure
+rules = "AGENTS.md"
