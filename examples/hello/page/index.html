@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hello</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 1rem; }
+</style>
+</head>
+<body>
+<h1 id="greeting">…</h1>
+<ul id="items"></ul>
+<script>
+fetch('/hello').then(r => r.json()).then(d => {
+  document.getElementById('greeting').textContent = d.greeting;
+  const ul = document.getElementById('items');
+  for (const it of d.items) {
+    const li = document.createElement('li');
+    li.textContent = it;
+    ul.appendChild(li);
+  }
+});
+</script>
+</body>
+</html>
