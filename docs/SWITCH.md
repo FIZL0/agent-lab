@@ -44,7 +44,7 @@ Stays, with small edits:
 - `tests/test_web_lab.py`: stays as it is.
 - `tests/test_lab_proxy.py`: stays, with two edits. It starts the real lab through `web_lab.start(ROOT)`, and it does
   `import lab` from `tools/` for `lab.TOKEN` (line ~62). Both change: start from the lab path, use the literal token `lab`
-  (or `web_lab.LAB_TOKEN`). It skips with a print when agent-lab is missing.
+  (or `web_lab.LAB_TOKEN`). A third edit: make it skip with a print when agent-lab is missing.
 
 Goes (all of it is in agent-lab now):
 
@@ -52,7 +52,7 @@ Goes (all of it is in agent-lab now):
 |---|---|
 | `tools/lab.py` | `lab/` core and `adapters/agent_runner/` |
 | `tools/lab_chat.py` | `lab/chat.py`, `lab/chat.html` |
-| `tests/test_lab.py` | `tests/test_server.py`, `test_agent_runner_adapter.py` |
+| `tests/test_lab.py` | `tests/test_server.py`, `tests/test_agent_runner_adapter.py` |
 | `tests/test_lab_chat.py` | `tests/test_chat.py` |
 | `tests/test_lab_shots.py` | `tests/test_shots.py` |
 | `tests/fixtures/lab/busy.json` | `adapters/agent_runner/busy.json` |
@@ -85,3 +85,6 @@ Steps 2 and 4 are separate so the old tool works until the new path is proved.
 - Line numbers in agent-runner's `web.py` are from today's main checkout and will drift.
 - Checked again on 2026-12-11 (F19) against both main checkouts: the files, names, line numbers, the lab's
   `lab chat: URL` line, `--port 0`, its default token `lab` and `AGENT_RUNNER_CHECKOUT` all match.
+- Where this file came from: R2 wrote it (commits f564ecb, ade6fc4), then took it off main again (173aba4) to wait on
+  a branch wip/R2. That branch was never kept, and this file was all R2 wrote beyond its findings. F19 brought it back
+  from ade6fc4. (R2's brief called the repo runner-lab; it is agent-lab.)
