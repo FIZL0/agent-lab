@@ -86,10 +86,14 @@ def main() -> None:
                 wt = Path(v['worktree'])
                 diff = subprocess.run(['git', 'diff', '--stat'], cwd=wt, capture_output=True, text=True).stdout
                 check('page/index.html' in diff, f'variation {name} changed the page in its own worktree', diff)
-                shots = list(wt.glob('*.png')) + list(wt.glob('**/shot*.png'))
-                check(bool(shots), f"variation {name}'s agent took a screenshot (a .png in its worktree)", v['said'])
-            check(len(asked) >= len(made), 'the lab saw lab.view ask for the screen from each variation '
-                  f'({len(asked)} asks)', said)
+                # lab.view writes --out only once its browser drew the screen: this variation's agent ran it here
+                shot = wt / 'shot.png'
+                png = shot.is_file() and shot.read_bytes()[:8] == b'\x89PNG\r\n\x1a\n'
+                check(png, f"variation {name}'s agent took a screenshot with lab.view (shot.png in its worktree)",
+                      v['said'])
+            # the asks carry no worktree, so this counts them; the shot.png above tells the variations apart
+            check(len(asked) >= len(made), f'the lab saw at least one screen ask per variation ({len(asked)} asks)',
+                  said)
             check(vs.show('A') and vs.show(variations.ORIGINAL), 'a variation shows, then the original again')
         finally:
             srv.stop()
