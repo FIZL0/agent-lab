@@ -321,6 +321,21 @@ try:
             except subprocess.TimeoutExpired:
                 browser.kill()
             srv.stop()
+
+    # --- `python3 -m lab.chat` has the variations on: the toggles bar, and their routes
+    proc = subprocess.Popen([sys.executable, '-m', 'lab.chat', '--adapter', str(HELLO), '--port', '0', '--agent', 'true'],
+                            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        line = proc.stdout.readline().strip()  # its first line is the URL (the process ends on a failure)
+        url = line[len('lab chat: '):] if line.startswith('lab chat: ') else ''
+        status, page = call(url) if url else (0, line)
+        check(status == 200 and "bar.id='vary'" in page, f'python3 -m lab.chat carries the toggles bar: {line!r}')
+        if url:
+            status, state = call(url.replace('/lab/chat?', '/lab/chat/variations?'))
+            check(status == 200 and '"busy"' in state, f'python3 -m lab.chat answers /lab/chat/variations: {state[:80]!r}')
+    finally:
+        proc.terminate()
+        proc.wait(10)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

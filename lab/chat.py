@@ -4,6 +4,9 @@
     python3 -m lab.chat --adapter examples/hello [--port N] [--bind ADDR] [--token T] [--agent CMD]
     open the printed /lab/chat URL
 
+- Variations are on (lab/variations.py): an ask like "how could we make the heading look better" makes three
+  variations, shown as toggles above the box.
+
 - The chat is a dark sidebar whose colours and fonts are the project's own tokens (lab/chat_style.py), opened and closed by the Chat button in the lab's bar; closed at first on a narrow window. Its mic puts spoken words
   in the box, as the run page's does.
 - Tap: switch on "tap", tap an element on the page, and the chat says it in plain words (`Tapped: "Send" on the Phone
@@ -319,10 +322,18 @@ class ChatAdapter(Adapter):
 
 
 def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str = server.TOKEN,
-          chat: Chat | None = None):
-    """Start the lab with its chat for this adapter; returns (server, chat)."""
+          chat: Chat | None = None, vary: bool = False):
+    """Start the lab with its chat for this adapter; returns (server, chat).
+
+    With `vary`, the chat has lab/variations.py's toggles and routes too (asks like "how could we make X look better"
+    make a few variations); its Variations are then `chat.variations`."""
     chat = chat or Chat(adapter)
-    chat.view = view.ViewAdapter(ChatAdapter(adapter, chat, token))  # the agent's view of the person's screen
+    routes = ChatAdapter(adapter, chat, token)
+    if vary:
+        from lab import variations as lab_variations  # it imports this module, so only here
+        chat.variations = lab_variations.Variations(chat)
+        routes = lab_variations.VariationsAdapter(adapter, chat, chat.variations, token)
+    chat.view = view.ViewAdapter(routes)  # the agent's view of the person's screen
     srv = server.serve(chat.view, port, bind, token)
     host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
     chat.base = f'http://{host}:{srv.server_address[1]}'
@@ -340,7 +351,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--agent', default=shlex.join(AGENT), help='the agent command; the prompt goes last')
     a = ap.parse_args(argv)
     adapter = load(a.adapter)
-    srv, _ = serve(adapter, a.port, a.bind, a.token, Chat(adapter, agent=shlex.split(a.agent)))
+    srv, _ = serve(adapter, a.port, a.bind, a.token, Chat(adapter, agent=shlex.split(a.agent)), vary=True)
     print(f'lab chat: http://{a.bind}:{srv.server_address[1]}/lab/chat?t={quote(a.token, safe="")}',
           flush=True)
     try:
