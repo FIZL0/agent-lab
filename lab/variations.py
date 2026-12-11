@@ -179,7 +179,7 @@ class Variations:
     def _run(self, v: dict, i: int, taps: list[str], others: list[str]) -> None:
         try:
             r = subprocess.run(self.chat.agent + [self.prompt(v, i, taps, others)], cwd=v['worktree'],
-                               capture_output=True, text=True, timeout=1800)
+                               env=lab_chat.agent_env(), capture_output=True, text=True, timeout=1800)
             said = (r.stdout or r.stderr or '(no answer)').strip()
             with self.lock:
                 v.update(state='ready' if r.returncode == 0 else 'failed', said=said)

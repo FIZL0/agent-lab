@@ -209,6 +209,15 @@ try:
     finally:
         srv.stop()
 
+    # --- B3: the agent runs in a variation's worktree (a copy of the project, no lab in it) and can still run
+    # `python3 -m lab.view`, as in the chat's own turns: its environment has the lab on PYTHONPATH
+    os.environ.pop('PYTHONPATH', None)
+    seer = [sys.executable, '-c', 'import lab.view; print("lab.view found")']
+    vs = V.Variations(C.Chat(hello, agent=seer), count=1)
+    vs.make('show me a few options', wait=True)
+    check([(v['state'], v['said']) for v in vs.items] == [('ready', 'lab.view found')],
+          f"the agent can import lab.view from a variation's worktree: {[v['said'][-80:] for v in vs.items]}")
+
     # --- in chromium: the chat page's toggle swaps the frame's page
     chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
     if not chromium:
