@@ -83,9 +83,9 @@ class Stream:
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>sleepy</title></head><body>
 <p id="v">none</p><script>
-const start=Date.now(), seen=[];let ticks=0;setInterval(()=>ticks++,100);
+const start=Date.now(), seen=[];let ticks=0,k=0;setInterval(()=>ticks++,100);
 const say=()=>navigator.sendBeacon('/seen',JSON.stringify({v:document.getElementById('v').textContent,
-  seen,hidden:document.hidden,clock:Date.now()-start,ticks}));
+  seen,hidden:document.hidden,clock:Date.now()-start,ticks,k:++k}));  // k: beacons can land out of order
 document.addEventListener('visibilitychange',()=>{seen.push('visibility:'+document.visibilityState);say()});
 addEventListener('pagehide',e=>{seen.push('pagehide:'+e.persisted);say()});
 addEventListener('pageshow',e=>{if(e.persisted){seen.push('pageshow:'+e.persisted);say()}});
@@ -218,7 +218,8 @@ else:
     srv = server.serve(adapter, port=0)
     base = f'http://127.0.0.1:{srv.server_address[1]}'
     lab = srv.lab
-    last = lambda: world['seen'][-1] if world['seen'] else {}  # noqa: E731
+    # the page's newest beacon by its own count: two sent at once (open, then the state) can be answered out of order
+    last = lambda: max(list(world['seen']), key=lambda b: b.get('k', 0), default={})  # noqa: E731
     browser = subprocess.Popen([chromium, '--headless', '--no-sandbox', '--disable-gpu', f'--user-data-dir={tmp}/profile',
                                 f'{base}/lab?t={T}'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -241,7 +242,11 @@ else:
             check(world['events'] == opened, "it does not reconnect while asleep (the browser's retry is held)")
             check(last()['v'] == '1', 'and still shows the old state')
             call(f'{base}/lab/wake?t={T}', data=b'{}', method='POST')
-            check(wait_for(lambda: last().get('v') == '7', 10), 'on return the page reconnects and shows the current state')
+            # what the wake races, one step at a time: the browser's held retry is answered (the lab holds one live
+            # stream again), then the page gets the state and says so in a beacon
+            check(wait_for(lambda: lab.sleep.state()['live'] == 1 and world['events'] > opened, 30),
+                  'on return the page reconnects (the lab holds its live stream again)')
+            check(wait_for(lambda: last().get('v') == '7', 10), 'and shows the current state')
             check(wait_for(lambda: 'visibility:visible' in last()['seen'], 5), 'and comes back')
             woke = [s for s in last()['seen'][5:] if s != 'open']
             check(woke == ['resume', 'pageshow:true', 'visibility:visible'] and 'open' in last()['seen'][5:],
