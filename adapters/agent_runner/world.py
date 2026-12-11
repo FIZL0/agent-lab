@@ -186,8 +186,8 @@ class World:
             chats = {c['name']: c for c in s['sessions']}
             for name, (title, kind, _) in BUSY.items():
                 c = chats.get(name)
-                if c is None:
-                    continue
+                if c is None:  # busy.json made with fewer chats: say so, never drop an example quietly
+                    raise ValueError(f'busy.json has no chat {name} for the example "{title}"')
                 c.update(title=title, state='closed' if kind in DOWN else 'live', closed=kind in DOWN,
                          needs_reply=kind in ('question', 'sheet'), last='claude', at=now - 60 * int(name[1:]))
                 if kind not in DOWN:

@@ -3,8 +3,8 @@
 The page comes from an agent-runner checkout: `AGENT_RUNNER_CHECKOUT` in the environment, else ~/repos/agent-runner (`AGENT_RUNNER` is taken: agent-runner
 sets it to 1 in its sessions). Only
 its page files are read (agent_runner/web_page.html and agent_runner/page/*), joined the way agent-runner's own
-server joins them. No run, no project state: the page is shown on busy.json (moved from agent-runner's
-tests/fixtures/lab/busy.json), and every request it sends is answered here.
+server joins them. No run, no project state: the page is shown on example projects made from busy.json (moved from
+agent-runner's tests/fixtures/lab/busy.json), and every request it sends is answered here.
 
 The example world (world.py): / is Runner Home's page, whose All projects lists three example projects (busy, quiet,
 off: no run up), each at /p/KEY/. Their chats show each chat variation; a chat's terminal is ttyd's own page with

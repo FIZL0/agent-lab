@@ -89,6 +89,7 @@ try:
             status, hist = get_json(f'/p/{key}/history/{name}')
             check(status == 200 and hist['ok'] and hist['entries'], f'{key} {name}: its history has entries')
             info = world.terminal(key, name, 'lab')
+            check('not a session' not in info.get('out', ''), f'{key} {name}: it is a session of the example world')
             ended = not info['ok'] and not info.get('live') and not info.get('resume')
             check(ended == (kind == 'ended'), f'{key} {name}: it reads as ended only if it is the ended example')
 
