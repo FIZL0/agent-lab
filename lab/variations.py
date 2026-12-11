@@ -286,18 +286,23 @@ def variations_html(name: str = 'project', token: str = server.TOKEN, style=None
     return page.replace('</body>', '<script>' + VARIATIONS_JS.read_text(encoding='utf-8') + '</script></body>', 1)
 
 
-# an absolute path the page loads a file by: src="/app.js", href='/style.css', url(/dot.png), @import "/x.css"
-# (not //host/..., and not the lab's own /lab/... routes)
-ABSOLUTE = re.compile(r'''(\b(?:src|href|poster|action)\s*=\s*["']?|\burl\(\s*["']?|@import\s+["'])/(?!/|lab/)''',
-                      re.I)
+# an absolute path the page loads a file by: src="/app.js", href='/style.css', url(/dot.png), @import "/x.css",
+# import x from '/x.js', import('/x.js') (not //host/..., and not the lab's own /lab/... routes)
+ABSOLUTE = re.compile(r'''(\b(?:src|href|poster|action)\s*=\s*["']?|\burl\(\s*["']?|@import\s+["']'''
+                      r'''|\bfrom\s*["']|\bimport\s*\(?\s*["'])/(?!/|lab/)''', re.I)
+SRCSET = re.compile(r'''(\bsrcset\s*=\s*)(["'])(.*?)\2''', re.I | re.S)
+# the kinds of file whose absolute paths a variation's view puts under its own address
+REWRITTEN = ('text/html', 'text/css', 'application/javascript', 'text/javascript')
 
 
 def under_variation(body: bytes, name: str) -> bytes:
-    """A variation's HTML or CSS with its absolute paths put under the variation's own address, so /style.css is
-    the variation's style.css, not the original's (which the person's frame keeps showing at /style.css)."""
+    """A variation's HTML, CSS or script with its absolute paths put under the variation's own address, so
+    /style.css is the variation's style.css, not the original's (which the person's frame keeps showing)."""
     prefix = f"/lab/chat/variation/{quote(name, safe='')}/"
-    text = body.decode('utf-8', 'surrogateescape')
-    return ABSOLUTE.sub(lambda m: m.group(1) + prefix, text).encode('utf-8', 'surrogateescape')
+    text = ABSOLUTE.sub(lambda m: m.group(1) + prefix, body.decode('utf-8', 'surrogateescape'))
+    text = SRCSET.sub(lambda m: m.group(1) + m.group(2) + re.sub(r'(^|,\s*)/(?!/|lab/)', r'\g<1>' + prefix,
+                                                                  m.group(3)) + m.group(2), text)
+    return text.encode('utf-8', 'surrogateescape')
 
 
 def page_file(base: Path | None, rel: str) -> Path | None:
@@ -339,7 +344,7 @@ class VariationsAdapter(lab_chat.ChatAdapter):
                 if kind.startswith('text/') or kind in ('application/javascript', 'application/json'):
                     kind += '; charset=utf-8'
                 body = file.read_bytes()
-                if name != ORIGINAL and kind.split(';')[0] in ('text/html', 'text/css'):
+                if name != ORIGINAL and kind.split(';')[0] in REWRITTEN:
                     body = under_variation(body, name)
                 return Answer(200, kind, body)
             return self.inner.answer(Request(method, '/' + rel, request.query, request.body))

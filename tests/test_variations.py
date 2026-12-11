@@ -295,6 +295,13 @@ try:
               and '#ffffff' in call(f'{base}/style.css?t={T}')[1],
               "B6: there it gets the variation's /style.css; the frame keeps the original's")
         check('href="/style.css"' in call(f'{base}/?t={T}')[1], "B6: the person's frame page is served as it is")
+        got = V.under_variation(b'<img srcset="/a.png 1x, /b.png 2x" data-src="/c.png" src="//cdn/x.png">'
+                                b'<script type="module">import x from "/x.js"; import("/y.js"); '
+                                b'fetch("/lab/view/screen")</script>', 'A').decode()
+        check('srcset="/lab/chat/variation/A/a.png 1x, /lab/chat/variation/A/b.png 2x"' in got
+              and 'from "/lab/chat/variation/A/x.js"' in got and 'import("/lab/chat/variation/A/y.js")' in got
+              and 'src="//cdn/x.png"' in got and 'fetch("/lab/view/screen")' in got,
+              f'B6: srcset and module imports too; never //host nor /lab/ routes: {got}')
         from lab import view  # noqa: E402
         if not view.browser():
             print("skip B6's screenshot check: no headless chromium here")
