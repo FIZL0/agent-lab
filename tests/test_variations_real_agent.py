@@ -1,0 +1,107 @@
+"""T18: real `claude -p` agents make variations, and each looks at the screen with `python3 -m lab.view` from its own
+variation worktree (the check B3 skipped: B3 gave the variations' agents the chat's environment).
+
+    LAB_REAL_AGENT=1 python3 tests/test_variations_real_agent.py
+
+It costs two real model turns (a minute or more), so it runs only with LAB_REAL_AGENT=1, and skips with a print when
+`claude` or a headless chromium is missing. tests/test_variations.py checks the same path with a stand-in agent.
+
+It passes when both variations are ready, each changed the page in its own worktree, the lab saw a screenshot asked
+for from each variation's agent (GET /lab/view/screen, which only lab.view asks for), and a screenshot file exists.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from lab import chat, variations, view  # noqa: E402
+from lab.adapter import Adapter  # noqa: E402
+
+FAILED = []
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>hello</title><style>body{font:18px system-ui;margin:16px}</style></head><body>
+<h1 id="greeting">Hello</h1><p>A small page for the lab.</p></body></html>"""
+
+
+def check(ok, what, detail=''):
+    print(('ok   ' if ok else 'FAIL ') + what)
+    if not ok:
+        FAILED.append(what)
+        if detail:
+            print('     ' + str(detail).strip().replace('\n', '\n     '))
+
+
+def main() -> None:
+    if os.environ.get('LAB_REAL_AGENT') != '1':
+        print('LAB_REAL_AGENT is not 1: the real variations skipped (they cost model turns)')
+        return
+    if not shutil.which('claude') or not view.browser():
+        print('no claude or no headless chromium here: the real variations skipped')
+        return
+    with tempfile.TemporaryDirectory(prefix='lab-variations-agent-', ignore_cleanup_errors=True) as tmp:
+        tmp = Path(tmp)
+        root = tmp / 'proj'
+        page = root / 'page'
+        page.mkdir(parents=True)
+        (page / 'index.html').write_text(PAGE, encoding='utf-8')
+        for args in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid',
+                                                     'commit', '-q', '-m', 'page']):
+            subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+        adapter = Adapter(page_dir=page, answers={}, name='hello')
+        adapter.chat_dir = lambda _root: tmp / 'labs'
+        c = chat.Chat(adapter, root=root)  # the real agent: chat.AGENT
+        srv, c, vs = variations.serve(adapter, chat=c, count=2)
+        asked = []  # GET /lab/view/screen: only lab.view asks for the person's screen
+        inner = c.view.answer
+
+        def answer(request):
+            if request.method == 'GET' and request.path == '/lab/view/screen':
+                asked.append(time.time())
+            return inner(request)
+        c.view.answer = answer
+        try:
+            req = urllib.request.Request(f'{c.base}/lab/view/screen?t={c.token}', method='POST', data=json.dumps(
+                {'layout': 'phone', 'width': 390, 'height': 844, 'path': '/'}).encode())
+            urllib.request.urlopen(req, timeout=10).read()
+            t0 = time.time()
+            made = vs.make('Show me a few variations of how the heading could look better. After your edit, take a '
+                           'screenshot of my screen with python3 -m lab.view shot --out shot.png (in your folder) '
+                           'and look at it. Say in one line what you changed.', wait=True)
+            took = time.time() - t0
+            said = [ln['text'] for ln in c.lines if ln['who'] in ('agent', 'lab')]
+            print(f'the variations took {took:.0f} s; the chat said: ' + ' | '.join(said))
+            check(made == ['A', 'B'], 'two variations started', made)
+            st = {v['name']: v for v in vs.items}
+            for name in made:
+                v = st[name]
+                check(v['state'] == 'ready', f'variation {name} is ready', v['said'])
+                wt = Path(v['worktree'])
+                diff = subprocess.run(['git', 'diff', '--stat'], cwd=wt, capture_output=True, text=True).stdout
+                check('page/index.html' in diff, f'variation {name} changed the page in its own worktree', diff)
+                shots = list(wt.glob('*.png')) + list(wt.glob('**/shot*.png'))
+                check(bool(shots), f"variation {name}'s agent took a screenshot (a .png in its worktree)", v['said'])
+            check(len(asked) >= len(made), 'the lab saw lab.view ask for the screen from each variation '
+                  f'({len(asked)} asks)', said)
+            check(vs.show('A') and vs.show(variations.ORIGINAL), 'a variation shows, then the original again')
+        finally:
+            srv.stop()
+            vs.drop()
+            if c.worktree is not None:
+                subprocess.run(['git', 'worktree', 'remove', '--force', str(c.worktree)], cwd=root,
+                               capture_output=True)
+
+
+if __name__ == '__main__':
+    main()
+    if FAILED:
+        print(f'{len(FAILED)} failed')
+        sys.exit(1)
+    print('all ok')
