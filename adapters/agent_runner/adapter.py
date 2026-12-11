@@ -4,13 +4,15 @@ The page comes from an agent-runner checkout: `AGENT_RUNNER_CHECKOUT` in the env
 sets it to 1 in its sessions). Only
 its page files are read (agent_runner/web_page.html and agent_runner/page/*), joined the way agent-runner's own
 server joins them. No run, no project state: the page is shown on busy.json (moved from agent-runner's
-tests/fixtures/lab/busy.json), and every request it sends is answered here.
+tests/fixtures/lab/busy.json), and every request it sends is answered here: /snapshot, /events and /goals below, the
+rest (/settings, /tools, /feed/NAME, /task/ID ...) in answers.py, from busy.json and answers.json.
 
     python3 adapters/agent_runner/make_example.py [PATH]   write busy.json again from agent-runner's demo project
 """
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import secrets
@@ -23,6 +25,19 @@ from lab.adapter import Adapter, Answer, Request
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE / 'busy.json'
 MAKE = HERE / 'make_example.py'
+
+
+def _answers():
+    """answers.py beside this file (the lab loads adapters by path, not as a package), loaded once."""
+    global _ANSWERS
+    if _ANSWERS is None:
+        spec = importlib.util.spec_from_file_location('lab_agent_runner_answers', HERE / 'answers.py')
+        _ANSWERS = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_ANSWERS)
+    return _ANSWERS
+
+
+_ANSWERS = None
 
 
 def checkout_path() -> Path:
@@ -103,6 +118,9 @@ class AgentRunnerAdapter(Adapter):
             if path == '/goals':  # no run state here: the example's goals (none) instead of the run's
                 return Answer.of_json({'ok': True, 'code': 0, 'out': '', 'argv': [],
                                        'goals': (self.example() or {}).get('goals', [])})
+            got = _answers().answer(self.example() or {}, request)  # /settings, /feed/NAME, /task/ID and the rest
+            if got is not None:
+                return got
         return super().answer(request)
 
     def make_example(self, out: Path = EXAMPLE) -> Path:
