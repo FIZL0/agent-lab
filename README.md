@@ -14,4 +14,35 @@ the folder that holds it. Add `--chat` for the lab chat. `--port N` sets the por
 `--chat`; 0 picks a free port. `--bind ADDR` sets the address, 127.0.0.1 by default. It prints the URL to open.
 Example: `python3 -m lab --adapter examples/hello`.
 
-Status: being moved out of agent-runner (`tools/lab.py`, `tools/lab_chat.py`, `agent_runner/web_lab.py`).
+## The rule
+
+The lab never reaches or changes a project's real state. Every request the page sends is answered by the project's
+adapter, from its example data. Nothing goes to the real server, files or database.
+
+## Write an adapter
+
+A project plugs in with one file, `adapter.py`, that defines `ADAPTER`. It gives the lab three things:
+- **Page dir** (`page_dir`): the folder of the page's files. The lab serves them as they are, and reloads the page when one changes. `watch()` can name other files to watch.
+- **Example data** (`example`): the fake state the page is shown on. Give the data, or the path of a JSON file.
+- **Fake answers** (`answers`): one answer for each request the page sends. The key is a path (GET) or `(method, path)`. The value is JSON data, an `Answer`, or a function `(adapter, request)` that returns one. A request with no answer gets a 404.
+
+The smallest one is `examples/hello/adapter.py`:
+
+```python
+from pathlib import Path
+from lab.adapter import Adapter
+
+HERE = Path(__file__).resolve().parent
+
+ADAPTER = Adapter(
+    name='hello',
+    page_dir=HERE / 'page',
+    example=HERE / 'hello.json',
+    answers={'/hello': lambda adapter, request: adapter.example()},
+)
+```
+
+For more, subclass `Adapter`. agent-runner's adapter, `adapters/agent_runner/`, is a full one. The lab core holds
+nothing about any one project.
+
+Status: the lab, the lab chat, the sleep fake, the example project and agent-runner's adapter are in. `python3 -m lab` starts them.
