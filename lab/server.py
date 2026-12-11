@@ -21,7 +21,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:  # so `python3 lab/server.py` finds the lab package too
@@ -136,8 +136,13 @@ class Handler(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         url = urlsplit(self.path)
         query = {k: v[0] if len(v) == 1 else v for k, v in parse_qs(url.query, keep_blank_values=True).items()}
-        length = int(self.headers.get('Content-Length') or 0)
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            self.close_connection = True
+            return self.send(400, 'bad Content-Length')
         if length > MAX_BODY:
+            self.close_connection = True
             return self.send(413, 'too big')
         body = self.rfile.read(length) if length > 0 else b''
         token = self.server.lab.token
@@ -147,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         if given is None and self._cookie_token() != quote(token, safe=''):
             return self.send(403, 'no token: open the page with ?t=<token>')
         set_cookie = given is not None
-        path = url.path or '/'
+        path = unquote(url.path) or '/'
         if self.command in ('GET', 'HEAD'):
             if path == '/lab':
                 return self.send(200, frame_html(self.server.lab.adapter.name, token), 'text/html; charset=utf-8', set_cookie)
@@ -175,12 +180,15 @@ class Handler(BaseHTTPRequestHandler):
         """The page file at this URL path (/ is index.html), or None; never one outside page_dir."""
         base = Path(self.server.lab.adapter.page_dir).resolve()
         rel = path.lstrip('/')
-        file = (base / rel).resolve()
-        if file.is_dir():
-            file = file / 'index.html'
-        if file != base and base not in file.parents:
+        try:
+            file = (base / rel).resolve()
+            if file.is_dir():
+                file = file / 'index.html'
+            if file != base and base not in file.parents:
+                return None
+            return file if file.is_file() else None
+        except (OSError, ValueError):  # a name no file can have (a NUL byte, too long)
             return None
-        return file if file.is_file() else None
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 

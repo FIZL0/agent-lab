@@ -93,7 +93,6 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     shutil.copytree(HELLO / 'page', tmp / 'page')
     shutil.copy(HELLO / 'hello.json', tmp / 'hello.json')
-    files = tree_print(tmp)
 
     def save(adapter, request):
         data = adapter.example()
@@ -101,10 +100,28 @@ with tempfile.TemporaryDirectory() as tmp:
         return Answer.of_json(data, 201)
 
     copy = Adapter(name='copy', page_dir=tmp / 'page', example=tmp / 'hello.json',
-                   answers={'/hello': lambda a, r: a.example(), ('POST', '/hello'): save})
+                   answers={'/hello': lambda a, r: a.example(), ('POST', '/hello'): save, '/a b': 'spaced'})
+    (tmp / 'page' / 'my file.css').write_text('h1{}', encoding='utf-8')
+    (tmp / 'secret.txt').write_text('outside', encoding='utf-8')
+    files = tree_print(tmp)
     srv = server.serve(copy, port=0)
     try:
         base = f'http://127.0.0.1:{srv.server_address[1]}'
+        status, body, _ = call(f'{base}/my%20file.css?t={T}')
+        check(status == 200 and body == 'h1{}', 'a page file whose name needs %-encoding is served')
+        check(json.loads(call(f'{base}/a%20b?t={T}')[1]) == 'spaced', 'the adapter gets the decoded path')
+        check(all(call(f'{base}/{p}?t={T}')[0] == 404 for p in ('%2e%2e/secret.txt', '..%2fsecret.txt', '%00')),
+              'an encoded way out of the page folder gets 404')
+        req = urllib.request.Request(f'{base}/hello?t={T}', data=b'x', method='POST')
+        req.add_header('Content-Length', 'nope')
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            bad = 200
+        except urllib.error.HTTPError as e:
+            bad = e.code
+        except OSError:
+            bad = None
+        check(bad == 400, 'a Content-Length that is not a number gets 400')
         status, body, _ = call(f'{base}/hello?t={T}', data=b'{"greeting": "changed"}', method='POST')
         check(status == 201 and json.loads(body)['greeting'] == 'changed', "a POST gets the adapter's fake answer")
         check(json.loads(call(f'{base}/hello?t={T}')[1])['greeting'] == 'Hello from the lab' and tree_print(tmp) == files,
