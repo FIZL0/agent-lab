@@ -79,6 +79,7 @@ class Chat:
         self.worktree = Path(worktree) if worktree else None
         self.branch = ''
         if self.worktree is not None:
+            self.branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=self.worktree, check=False).strip()
             self.point(self.worktree)
 
     def place(self) -> Path:
@@ -198,7 +199,7 @@ class Chat:
                 ok, said_back = self.adapter.file_task(title, out, files, branch)
             except Exception as e:  # shown in the chat; the commit and patch are kept
                 ok, said_back = False, f'{type(e).__name__}: {e}'
-            got.update(ok=bool(ok), said=said_back, filed=bool(ok))
+            got.update(said=said_back, filed=bool(ok))  # ok: kept (committed, patch saved); filed: the task too
             self.add('lab', f'Kept: {said_back}' if ok else f'Committed on {branch} and saved {out}, '
                                                              f'but filing the task failed: {said_back}')
         else:

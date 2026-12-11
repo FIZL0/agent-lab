@@ -87,6 +87,8 @@ try:
         check(status == 200, '/lab/chat serves the chat page')
         for bit in ('id="f"', 'id="chat"', 'Keep it', '/lab/chat/tap', 'data-w="phone"', f'src="/?t={T}"'):
             check(bit in page, f'the chat page has {bit}')
+        check('<body><div id="lab"><nav>' in page and '</main></div><script>' in page,
+              'the frame is wrapped beside the chat pane')
         status, said = call(f'{base}/lab/chat/tap?t={T}', {'path': 'main > h1#hi', 'text': 'Hello',
                                                           'rect': {'x': 0, 'y': 40, 'w': 390, 'h': 24}, 'width': 390})
         said = json.loads(said)
@@ -159,8 +161,10 @@ try:
     (chat.worktree / 'agent_runner' / 'page' / 'a.css').write_text('again\n')
     ar.plan = [sys.executable, '-c', 'import sys; print("no plan here"); sys.exit(3)']
     kept = chat.keep('again')
-    check(not kept['ok'] and 'filing the task failed: no plan here' in chat.lines[-1]['text'],
-          'a failed filing is said in the chat')
+    check(kept['ok'] and not kept['filed'] and 'filing the task failed: no plan here' in chat.lines[-1]['text'],
+          'a failed filing is said in the chat (kept, not filed)')
+    again = C.Chat(ar, worktree=chat.worktree, agent=agent)
+    check(again.branch == chat.branch and again.branch.startswith('lab/'), 'a chat given a worktree knows its branch')
     check(Path(kept['patch']).is_file() and git('log', '-1', '--format=%s', cwd=chat.worktree).strip() == 'lab: again',
           'with the commit and patch kept')
 finally:
