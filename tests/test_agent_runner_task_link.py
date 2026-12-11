@@ -82,8 +82,7 @@ def look(exe, base, task, width, title):
         pipe = Pipe(exe, profile)
         try:
             pipe.open(width)
-            pipe.call('Page.navigate', url=base)  # the page's own origin first, to set its walkthrough key
-            pipe.wait_event('Page.loadEventFired')
+            pipe.load(base)  # the page's own origin first, to set its walkthrough key
             key, deadline = '', time.monotonic() + 15
             while not key and time.monotonic() < deadline:  # until the page knows its project (Home key or snapshot)
                 key = pipe.call('Runtime.evaluate', expression=WALK_OFF_JS, returnByValue=True)['result'].get('value')
@@ -92,8 +91,7 @@ def look(exe, base, task, width, title):
                 raise RuntimeError('the page never named its project, so its walkthrough could not be turned off')
             pipe.call('Page.navigate', url='about:blank')  # leave it, so the link below is a fresh load
             pipe.wait_event('Page.loadEventFired')
-            pipe.call('Page.navigate', url=f'{base}#task-{task}')
-            pipe.wait_event('Page.loadEventFired')
+            pipe.load(f'{base}#task-{task}')
             state, deadline = {}, time.monotonic() + 30
             while time.monotonic() < deadline:  # until the words are fetched and the open sheet draws them
                 said = pipe.call('Runtime.evaluate', expression=STATE_JS % {'id': json.dumps(task)},

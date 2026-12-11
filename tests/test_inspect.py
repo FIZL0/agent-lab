@@ -133,8 +133,7 @@ try:
             pipe = P.Pipe(exe, str(profile))
             try:
                 pipe.open(1280, 900)
-                pipe.call('Page.navigate', url=f'{base}/lab/chat?t={T}')
-                pipe.wait_event('Page.loadEventFired')
+                pipe.load(f'{base}/lab/chat?t={T}')
                 F = 'document.getElementById("f")'
                 ready = until(lambda: pipe.value(f'!!{F}.contentDocument.querySelector("#needs")'), 20)
                 check(ready, 'the page opened in the lab frame')

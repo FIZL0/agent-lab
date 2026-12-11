@@ -94,8 +94,7 @@ def main() -> bool:
 
         try:
             pipe.open(1280)
-            pipe.call('Page.navigate', url=f'{base}/lab?t={server.TOKEN}')
-            pipe.wait_event('Page.loadEventFired')
+            pipe.load(f'{base}/lab?t={server.TOKEN}')
             # the frame opens Runner Home's All projects; a run page is the busy example project's, as Home opens it
             # (Home's requests cut by the switch print a BrokenPipeError from the lab's server: harmless)
             pipe.call('Runtime.evaluate', expression=f"document.getElementById('f').src='/p/busy/?t={server.TOKEN}'")

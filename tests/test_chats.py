@@ -169,8 +169,7 @@ try:
                 pipe = Pipe(exe, profile)
                 try:
                     pipe.open(1280)
-                    pipe.call('Page.navigate', url=f'{base}/lab/chat{q}')
-                    pipe.wait_event('Page.loadEventFired')
+                    pipe.load(f'{base}/lab/chat{q}')
 
                     def seen():
                         got = pipe.call('Runtime.evaluate', returnByValue=True, expression=SEEN_JS)['result']

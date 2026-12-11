@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from lab import inspect_pick  # noqa: E402
 from lab import server  # noqa: E402
 from lab.adapter import load  # noqa: E402
 
@@ -131,6 +132,11 @@ class Pipe:
                 return
             self.events.append(self._read(deadline))
 
+    # The lab Pipe's load(url): the load event, then a 500 ms settle, so a test's first click or post does not hit
+    # headless chromium's net::ERR_ABORTED. Both read only what this class has too (_from_r, _buf, events, call).
+    settle = inspect_pick.Pipe.settle
+    load = inspect_pick.Pipe.load
+
     def open(self, width: int) -> None:
         target = self.call('Target.createTarget', session=False, url='about:blank')['targetId']
         self.session = self.call('Target.attachToTarget', session=False, targetId=target, flatten=True)['sessionId']
@@ -158,9 +164,7 @@ def shoot(exe: str, url: str, width: int):
         pipe = Pipe(exe, profile)
         try:
             pipe.open(width)
-            pipe.call('Page.navigate', url=url)
-            pipe.wait_event('Page.loadEventFired')
-            time.sleep(0.5)  # for the page's first fetches to draw
+            pipe.load(url)  # the settle lets the page's first fetches draw
             said = pipe.call('Runtime.evaluate', expression=OVERFLOW_JS, returnByValue=True)['result']['value']
             scroll, inner, past = said.split('|', 2)
             png = base64.b64decode(pipe.call('Page.captureScreenshot', format='png')['data'])
