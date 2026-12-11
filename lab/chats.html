@@ -1,0 +1,37 @@
+<div id="chats" role="region" aria-label="Chats"><div class="shead"><span>Chats</span><button type="button" id="chatnew" title="New chat">+ Chat</button></div><div id="chatrows"></div></div>
+<!--END LIST--><style>
+#chats{border-bottom:1px solid var(--line);padding:var(--s2) var(--s3);max-height:30vh;overflow:auto;flex:none}
+#chats .shead{display:flex;align-items:center;gap:var(--s2);color:var(--muted);font-size:var(--fs-s);text-transform:uppercase;letter-spacing:.04em}
+#chats .shead span{flex:1}
+#chat #chatnew{min-height:32px;text-transform:none;letter-spacing:0}
+#chatrows{display:flex;flex-direction:column;gap:2px;margin-top:var(--s1)}
+#chat #chatrows button{display:flex;align-items:center;gap:var(--s2);width:100%;text-align:left;border:0;background:none;
+ border-radius:var(--r-s);padding:0 var(--s2);color:var(--fg);overflow:hidden;white-space:nowrap}
+#chat #chatrows button span{flex:1;overflow:hidden;text-overflow:ellipsis}
+#chat #chatrows button.on{background:var(--surface)}
+#chatrows .busy{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
+</style><script>
+/* the chat list: one row per chat, the open one marked; a row opens that chat, + Chat starts one */
+let openChat='';
+function chatRows(l){const rows=document.getElementById('chatrows');
+ rows.replaceChildren(...l.map(c=>{const b=document.createElement('button');b.type='button';b.dataset.id=c.id;
+  b.classList.toggle('on',c.open);if(c.open)b.setAttribute('aria-current','true');
+  const s=document.createElement('span');s.textContent=c.name;b.appendChild(s);
+  if(c.busy){const d=document.createElement('i');d.className='busy';d.title='The agent is at work';b.appendChild(d);}
+  b.onclick=()=>chatSwitch(chatPost('/lab/chats/open',{id:c.id}));return b;}));
+ const o=l.find(c=>c.open);if(o&&o.id!==openChat){const was=openChat;openChat=o.id;if(was)chatShown();}}
+function chatShown(){seenLines=-1;document.getElementById('lines').replaceChildren();
+ try{fr.contentWindow.location.reload();}catch(e){}}
+/* a lines answer asked for while another chat was open is that chat's: ask again, so the open chat's lines show */
+const chatFetch=window.fetch.bind(window);
+window.fetch=async function(u,...o){if(!String(u).startsWith('/lab/chat/lines'))return chatFetch(u,...o);
+ for(let i=0;;i++){const asked=openChat,r=await chatFetch(u,...o);if(asked===openChat||i>=3)return r;}};
+/* the browser does not send a POST again when its kept-alive connection was closed under it ("Failed to fetch"):
+   the list does, a few times, so a click is never lost */
+async function chatPost(u,b){for(let i=0;;i++){try{return await post(u,b);}catch(e){if(i>=3)throw e;}}}
+async function chatSwitch(p){try{await p;}catch(e){}chatList();}
+document.getElementById('chatnew').onclick=()=>chatSwitch(chatPost('/lab/chats/new',{}));
+let chatTimer=0;async function chatList(){clearTimeout(chatTimer);
+ try{chatRows(await (await fetch('/lab/chats')).json());}catch(e){}chatTimer=setTimeout(chatList,1500);}
+chatList();
+</script>
