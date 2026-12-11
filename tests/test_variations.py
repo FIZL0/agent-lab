@@ -244,21 +244,22 @@ try:
                 browser.kill()
             srv.stop()
 
-    # --- the usual start, `python3 -m lab --chat`, serves the chat with its variations
-    proc = subprocess.Popen([sys.executable, '-m', 'lab', '--adapter', str(HELLO), '--chat', '--port', '0'],
+    # --- `python3 -m lab.variations` serves the chat with its variations (since F20, `python3 -m lab --chat` starts
+    # the chat list, which has no variations yet: F22)
+    proc = subprocess.Popen([sys.executable, '-m', 'lab.variations', '--adapter', str(HELLO), '--port', '0'],
                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = proc.stdout.readline().strip()  # its first line is the URL (the process ends on a failure)
         url = line[len('lab chat: '):] if line.startswith('lab chat: ') else ''
         status, page = call(url) if url else (0, line)
-        check(status == 200 and "bar.id='vary'" in page, f'python3 -m lab --chat has the variations: {line!r}')
+        check(status == 200 and "bar.id='vary'" in page, f'python3 -m lab.variations has the variations: {line!r}')
         # B2: and the agent's view of the person's screen (lab/view.py): the page carries view.js, /lab/view answers
-        check('/lab/view.js' in page, 'python3 -m lab --chat: the chat page carries the view script')
+        check('/lab/view.js' in page, 'python3 -m lab.variations: the chat page carries the view script')
         at = url.split('/lab/chat?')[0] if url else ''
         status, got = call(f'{at}/lab/view/screen?t={T}') if at else (0, '')
-        check(status == 200 and got.startswith('{'), f'python3 -m lab --chat: /lab/view/screen answers: {status}')
+        check(status == 200 and got.startswith('{'), f'python3 -m lab.variations: /lab/view/screen answers: {status}')
         status, got = call(f'{at}/lab/view/screen?t={T}', {'layout': 'phone', 'width': 390}) if at else (0, '')
-        check(status == 200, f'python3 -m lab --chat: the page can report its screen: {status} {got[:80]}')
+        check(status == 200, f'python3 -m lab.variations: the page can report its screen: {status} {got[:80]}')
     finally:
         proc.terminate()
         proc.wait(10)
