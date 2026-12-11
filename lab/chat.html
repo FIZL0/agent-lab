@@ -66,7 +66,7 @@ if(SR&&window.isSecureContext!==false){mic.hidden=false;mic.onclick=()=>{if(rec)
  rec.onresult=ev=>{let w='';for(const r of ev.results)w+=r[0].transcript;box.value=base+w;};
  rec.onend=rec.onerror=()=>{rec=null;mic.classList.remove('on');};
  try{rec.start();mic.classList.add('on');}catch(e){rec=null;}};}
-document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec)rec.stop();
+document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onresult=null;rec.stop();}
  if(box.value.trim())post('/lab/chat/say',{text:box.value});box.value='';};
 document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
 let seenLines=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();

@@ -26,13 +26,14 @@ T = server.TOKEN
 FAILED = []
 
 # The stand-in: one instance at a time on window.heard; say() fires a result event shaped as the browser's
-# (results is a list of alternatives lists), stop() and fail() end it as the browser does.
+# (results is a list of alternatives lists). stop() ends it as a real browser does: a moment later, after one last
+# result with the words heard so far. fail() ends it with an error.
 STAND_IN = """
 window.heard=null;window.made=0;
-class Hears{constructor(){this.stopped=false;window.heard=this;window.made++;}
+class Hears{constructor(){this.stopped=false;this.ended=false;this.last=[];window.heard=this;window.made++;}
  start(){this.started=true;}
- stop(){this.stopped=true;this.onend&&this.onend();}
- say(...parts){this.onresult&&this.onresult({results:parts.map(t=>[{transcript:t}])});}
+ stop(){this.stopped=true;setTimeout(()=>{this.say(...this.last);this.ended=true;this.onend&&this.onend();},150);}
+ say(...parts){this.last=parts;this.onresult&&this.onresult({results:parts.map(t=>[{transcript:t}])});}
  fail(){this.onerror&&this.onerror({error:'no-speech'});}}
 window.SpeechRecognition=Hears;
 """
@@ -93,27 +94,35 @@ try:
             check(pipe.value(f'{BOX}.value') == 'Make the title blew', 'heard words go after what was typed',
                   pipe.value(f'{BOX}.value'))
             pipe.value('heard.say("blue")')
-            check(pipe.value(f'{BOX}.value') == 'Make the title blue', 'an interim word is replaced as it firms up',
-                  pipe.value(f'{BOX}.value'))
+            check(pipe.value(f'{BOX}.value') == 'Make the title blue',
+                  'a later result replaces the words heard so far', pipe.value(f'{BOX}.value'))
             pipe.value('heard.say("blue"," and bigger")')
             check(pipe.value(f'{BOX}.value') == 'Make the title blue and bigger', 'later phrases are added on',
                   pipe.value(f'{BOX}.value'))
             check(not chat.lines, 'nothing is sent while dictating')
 
+            def ended():  # the recognizer has ended and the Mic button is off
+                return until(lambda: pipe.value(f'heard.ended&&!{MIC}.classList.contains("on")'), 5)
+
             pipe.value('document.getElementById("say").requestSubmit()')
             check(pipe.value('heard.stopped'), 'Send stops listening')
-            check(not pipe.value(f'{MIC}.classList.contains("on")'), 'and the Mic button goes off')
+            check(ended(), 'and the Mic button goes off')
             check(until(lambda: any(ln['who'] == 'person' for ln in chat.lines)), 'Send sends the box')
             said = [ln['text'] for ln in chat.lines if ln['who'] == 'person']
             check(said == ['Make the title blue and bigger'], 'the chat gets the dictated words', said)
-            check(pipe.value(f'{BOX}.value') == '', 'the box is empty after Send')
+            check(pipe.value(f'{BOX}.value') == '',
+                  "the box stays empty after Send, even when the browser's last result comes after it",
+                  pipe.value(f'{BOX}.value'))
 
             pipe.value(f'{MIC}.click()')
             check(pipe.value('window.made') == 2 and pipe.value(f'{MIC}.classList.contains("on")'),
                   'a second tap listens again')
+            pipe.value('heard.say("round")')
             pipe.value(f'{MIC}.click()')
-            check(pipe.value('heard.stopped') and not pipe.value(f'{MIC}.classList.contains("on")'),
-                  'a tap while listening stops it')
+            check(pipe.value('heard.stopped') and ended(), 'a tap while listening stops it')
+            check(pipe.value(f'{BOX}.value') == 'round', 'and the words heard stay in the box to edit',
+                  pipe.value(f'{BOX}.value'))
+            pipe.value(f'{BOX}.value=""')
             pipe.value(f'{MIC}.click()')
             pipe.value('heard.fail()')
             check(not pipe.value(f'{MIC}.classList.contains("on")'), 'an error from the recognizer turns Mic off')
@@ -121,6 +130,7 @@ try:
             check(pipe.value('window.made') == 4 and pipe.value(f'{MIC}.classList.contains("on")'),
                   'and Mic works again after it')
             pipe.value(f'{MIC}.click()')
+            ended()
             if os.environ.get('LAB_SHOTS'):  # the box with dictated words, to look at
                 import base64
                 pipe.value(f'{MIC}.click();heard.say("make the button round")')
@@ -129,6 +139,7 @@ try:
                 out.write_bytes(base64.b64decode(pipe.call('Page.captureScreenshot', format='png')['data']))
                 print(f'     dictation shot: {out}')
                 pipe.value(f'{MIC}.click()')
+                ended()
 
             pipe.call('Page.removeScriptToEvaluateOnNewDocument', identifier=stand_in)
             pipe.call('Page.addScriptToEvaluateOnNewDocument', source=NO_RECOGNIZER)
