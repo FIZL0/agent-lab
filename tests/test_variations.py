@@ -244,14 +244,15 @@ try:
                 browser.kill()
             srv.stop()
 
-    # --- the usual start, `python3 -m lab --chat`, serves the chat with its variations
-    proc = subprocess.Popen([sys.executable, '-m', 'lab', '--adapter', str(HELLO), '--chat', '--port', '0'],
+    # --- `python3 -m lab.variations` serves the chat with its variations (since F20, `python3 -m lab --chat` starts
+    # the chat list, which has no variations yet: F22)
+    proc = subprocess.Popen([sys.executable, '-m', 'lab.variations', '--adapter', str(HELLO), '--port', '0'],
                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = proc.stdout.readline().strip()  # its first line is the URL (the process ends on a failure)
         url = line[len('lab chat: '):] if line.startswith('lab chat: ') else ''
         status, page = call(url) if url else (0, line)
-        check(status == 200 and "bar.id='vary'" in page, f'python3 -m lab --chat has the variations: {line!r}')
+        check(status == 200 and "bar.id='vary'" in page, f'python3 -m lab.variations has the variations: {line!r}')
     finally:
         proc.terminate()
         proc.wait(10)
