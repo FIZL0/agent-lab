@@ -137,7 +137,7 @@ def main() -> bool:
 
 
 if __name__ == '__main__':
-    ran = main()
+    ran = main() is not False  # a run that went through returns None
     if FAILED:
         print(f'{len(FAILED)} failed')
         sys.exit(1)
