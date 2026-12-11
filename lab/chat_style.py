@@ -2,8 +2,9 @@
 
 agent-runner keeps its tokens in `agent_runner/page/010-shared.css` (`:root{...}` light, `:root[data-theme="dark"]{...}`
 dark; docs/STYLE.md there). The sidebar takes both, light first and dark over it, so it is always dark, under its own
-selector so the lab frame's own colours stay as they are. Nothing is copied: with no agent-runner found, a short set
-of the same names stands in.
+selector so the lab frame's own colours stay as they are. They are read from the install each time the page is
+served, so they follow agent-runner's changes. Only when no agent-runner is found does a short stand-in set (its dark
+values as of this writing) take their place, so the sidebar still draws.
 
 Where agent-runner is looked for, first found wins: `AGENT_RUNNER_CHECKOUT` (a checkout), the install the
 `agent-runner` command runs from, ~/repos/agent-runner.

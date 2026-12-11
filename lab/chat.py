@@ -284,9 +284,6 @@ class ChatAdapter(Adapter):
         if method == 'GET' and path == '/lab/chat/lines':
             with chat.lock:
                 return Answer.of_json(list(chat.lines))
-        if method == 'GET' and path == '/lab/chat/state':
-            with chat.lock:
-                return Answer.of_json({'lines': list(chat.lines), 'busy': chat.busy})
         if path.startswith('/lab/chat/'):
             if method != 'POST':
                 return Answer.of_json({'error': 'POST only'}, 405)

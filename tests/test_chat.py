@@ -141,8 +141,6 @@ try:
         lines = json.loads(call(f'{base}/lab/chat/lines?t={T}')[1])
         check(lines[-1]['who'] == 'tap' and lines[-1]['text'] == said['line'] and
               'h1#hi' not in json.dumps(lines), 'the chat shows the plain line, no selector')
-        state = json.loads(call(f'{base}/lab/chat/state?t={T}')[1])
-        check(state == {'lines': lines, 'busy': False}, '/lab/chat/state has the lines and whether the agent works')
         check('main > h1#hi' in chat.prompt('x') and 'page width 390px' in chat.prompt('x') and
               'Phone layout of Greeting' in chat.prompt('x') and 'only files under page/' in chat.prompt('x'),
               "the agent's prompt carries the selector detail, the plain words and the page folder")

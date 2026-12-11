@@ -1,5 +1,5 @@
 <aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
-<div id="lines"></div><p id="busy" hidden>The agent is at work&hellip;</p>
+<div id="lines"></div>
 <form id="say"><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
 <button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
 <button type="button" id="mic" title="Say it: the words go into the box" hidden>Mic</button>
@@ -21,9 +21,7 @@ body.chatting>div#lab{margin-right:360px}
 #lines p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 #lines .person{align-self:flex-end;max-width:85%;background:var(--bubble);padding:var(--s2) var(--s3);border-radius:var(--r-l)}
 #lines .agent{font-family:var(--serif)}
-#lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}
-#busy{margin:0;padding:0 var(--s3) var(--s2);color:var(--muted);font-size:var(--fs-m)}
-#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
+#lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
 #say textarea{display:block;width:100%;box-sizing:border-box;resize:none;font:var(--fs-b)/1.4 var(--mono);color:var(--fg);background:none;border:0;outline:0;padding:var(--s1) var(--s2)}
 #say textarea::placeholder{color:var(--faint)}
 #say .row{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}#say .gap{flex:1}
@@ -70,10 +68,8 @@ if(SR&&window.isSecureContext!==false){mic.hidden=false;mic.onclick=()=>{if(rec)
  try{rec.start();mic.classList.add('on');}catch(e){rec=null;}};}
 document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec)rec.stop();
  if(box.value.trim())post('/lab/chat/say',{text:box.value});box.value='';};
-box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey))document.getElementById('say').requestSubmit();});
 document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
-let seenLines=-1;async function lines(){try{const s=await (await fetch('/lab/chat/state')).json(),l=s.lines;
- document.getElementById('busy').hidden=!s.busy;
+let seenLines=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
  if(l.length!==seenLines){seenLines=l.length;
  const out=document.getElementById('lines');out.replaceChildren(...l.map(x=>{const p=document.createElement('p');
  p.className=x.who;p.textContent=(x.who==='agent'?'Agent: ':'')+x.text;return p;}));
