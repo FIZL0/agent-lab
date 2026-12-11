@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Several chats in the lab chat's sidebar: a chat list with New chat, switched like the run page's chats.
+
+    python3 -m lab.chats --adapter examples/hello [--port N] [--bind ADDR] [--token T] [--agent CMD]
+    open the printed /lab/chat URL
+
+- Each chat is the lab chat itself (lab/chat.py's Chat, reused as it is): its own lines, its own agent and its own lab
+  worktree on a lab/* branch of its own, made at its first message.
+- One chat is open. The lab frame shows the open chat's worktree (its changes and the adapter's variations of them);
+  a chat with no worktree yet shows the project checkout. Opening another chat switches the served page, and the
+  frame reloads.
+- An agent at work in a chat that is not open goes on; its edits wait in its worktree until that chat is opened.
+
+Routes, beside the lab chat's own (/lab/chat/lines, /tap, /say, /keep go to the open chat):
+- GET /lab/chats: the chat list, [{id, name, open, busy, branch}];
+- POST /lab/chats/new: a new chat, opened;
+- POST /lab/chats/open {"id": ...}: open that chat.
+"""
+from __future__ import annotations
+
+import argparse
+import shlex
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:  # so `python3 lab/chats.py` finds the lab package too
+    sys.path.insert(0, str(ROOT))
+
+from lab import chat as lab_chat, chat_style, server  # noqa: E402
+from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
+
+CHATS_HTML = Path(__file__).resolve().parent / 'chats.html'
+NAME_LEN = 40  # a chat's name: the first words the person said in it, at most this long
+
+
+class ListedChat(lab_chat.Chat):
+    """A lab chat in the list: it shows its worktree in the lab only while it is the open chat."""
+
+    def __init__(self, chats: 'Chats', cid: str, **kw):
+        self.chats = chats
+        self.id = cid
+        super().__init__(chats.adapter, root=chats.root, **kw)
+
+    @property
+    def name(self) -> str:
+        with self.lock:
+            said = next((ln['text'] for ln in self.lines if ln['who'] == 'person'), '')
+        said = ' '.join(said.split())
+        if not said:
+            return 'New chat'
+        return said if len(said) <= NAME_LEN else said[:NAME_LEN - 1].rstrip() + '…'
+
+    def point(self, wt: Path) -> None:
+        if getattr(self.chats, 'open', None) is self:
+            self.chats.show(wt)
+
+    def make_worktree(self) -> Path:
+        """As the lab chat's, on a branch named for this chat too, so two chats started in one second differ."""
+        if self.worktree is None:
+            self.branch = f"lab/{time.strftime('%Y%m%d-%H%M%S')}-{self.id}"
+            at = self.place() / self.branch.replace('/', '-')
+            at.parent.mkdir(parents=True, exist_ok=True)
+            lab_chat.git('worktree', 'add', '-b', self.branch, str(at), cwd=self.root)
+            self.worktree = at
+            self.point(at)
+        return self.worktree
+
+
+class Chats:
+    """The chat list for one project's adapter: its chats, the open one, and the page the lab shows for it."""
+
+    def __init__(self, adapter: Adapter, agent=None, root: Path | None = None):
+        self.adapter = adapter
+        self.root = Path(root).resolve() if root else lab_chat.project_root(adapter)
+        self.page_rel = Path(adapter.page_dir).resolve().relative_to(self.root)
+        self.agent = agent
+        self.lock = threading.Lock()
+        self.chats: list[ListedChat] = []
+        self.open: ListedChat | None = None
+        self.url = ''
+        self.made = 0
+        self.new()
+
+    def show(self, wt: Path) -> None:
+        """Serve the page from this checkout: the open chat's worktree, or the project checkout."""
+        if hasattr(self.adapter, 'point'):
+            self.adapter.point(Path(wt))
+        else:
+            self.adapter.page_dir = Path(wt) / self.page_rel
+
+    def new(self) -> ListedChat:
+        """A new chat, opened."""
+        self.show(self.root)  # the lab chat reads the page folder's place in the checkout when it is made
+        with self.lock:
+            self.made += 1
+            chat = ListedChat(self, f'c{self.made}', agent=self.agent)
+            chat.url = self.url
+            self.chats.append(chat)
+        self.switch(chat.id)
+        return chat
+
+    def get(self, cid: str) -> ListedChat | None:
+        with self.lock:
+            return next((c for c in self.chats if c.id == cid), None)
+
+    def switch(self, cid: str) -> ListedChat | None:
+        """Open that chat: the lab now serves its worktree (the project checkout when it has none yet)."""
+        chat = self.get(cid)
+        if chat is not None:
+            with self.lock:
+                self.open = chat
+            self.show(chat.worktree or self.root)
+        return chat
+
+    def listing(self) -> list[dict]:
+        with self.lock:
+            chats, open_ = list(self.chats), self.open
+        return [{'id': c.id, 'name': c.name, 'open': c is open_, 'busy': c.busy, 'branch': c.branch} for c in chats]
+
+
+def chats_html(name: str = 'project', token: str = server.TOKEN, style=None) -> str:
+    """The lab chat's page with the chat list at the top of its sidebar."""
+    page = lab_chat.chat_html(name, token, style)
+    head, rest = CHATS_HTML.read_text(encoding='utf-8').split('<!--END LIST-->', 1)
+    page = page.replace('<div id="lines">', head + '<div id="lines">', 1)
+    return page.replace('</body>', rest + '</body>', 1)
+
+
+class ChatsAdapter(Adapter):
+    """The project's adapter with the chat list's routes and the open chat's routes in front of it."""
+
+    def __init__(self, inner: Adapter, chats: Chats, token: str = server.TOKEN):
+        self.inner = inner
+        self.chats = chats
+        self.token = token
+
+    @property
+    def name(self):
+        return self.inner.name
+
+    @property
+    def page_dir(self):
+        return self.inner.page_dir
+
+    def watch(self):
+        return self.inner.watch()
+
+    def example(self):
+        return self.inner.example()
+
+    def answer(self, request: Request) -> Answer | None:
+        method, path, chats = request.method.upper(), request.path, self.chats
+        if method == 'GET' and path == '/lab/chat':
+            return Answer.of_text(chats_html(self.name, self.token, chat_style.style_file(self.inner)),
+                                  type='text/html; charset=utf-8')
+        if method == 'GET' and path == '/lab/chats':
+            return Answer.of_json(chats.listing())
+        if path in ('/lab/chats/new', '/lab/chats/open'):
+            if method != 'POST':
+                return Answer.of_json({'error': 'POST only'}, 405)
+            if path == '/lab/chats/new':
+                return Answer.of_json({'id': chats.new().id})
+            try:
+                body = request.json() or {}
+            except ValueError:
+                return Answer.of_json({'error': 'not JSON'}, 400)
+            cid = str(body.get('id', '')) if isinstance(body, dict) else ''
+            if chats.switch(cid) is None:
+                return Answer.of_json({'error': 'no such chat'}, 404)
+            return Answer.of_json({'id': cid})
+        if path.startswith('/lab/chat/'):  # the open chat answers its own routes, as the lab chat does
+            return lab_chat.ChatAdapter(self.inner, chats.open, self.token).answer(request)
+        return self.inner.answer(request)
+
+
+def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str = server.TOKEN,
+          chats: Chats | None = None):
+    """Start the lab with its chat list for this adapter; returns (server, chats)."""
+    chats = chats or Chats(adapter)
+    srv = server.serve(ChatsAdapter(adapter, chats, token), port, bind, token)
+    host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
+    chats.url = f'http://{host}:{srv.server_address[1]}/lab?t={quote(token, safe="")}'
+    with chats.lock:
+        for c in chats.chats:
+            c.url = chats.url
+    return srv, chats
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
+    ap.add_argument('--port', type=int, default=8791)
+    ap.add_argument('--bind', default='127.0.0.1')
+    ap.add_argument('--token', default=server.TOKEN)
+    ap.add_argument('--agent', default=shlex.join(lab_chat.AGENT), help='the agent command; the prompt goes last')
+    a = ap.parse_args(argv)
+    adapter = load(a.adapter)
+    srv, _ = serve(adapter, a.port, a.bind, a.token, Chats(adapter, agent=shlex.split(a.agent)))
+    print(f'lab chat: http://{a.bind}:{srv.server_address[1]}/lab/chat?t={quote(a.token, safe="")}', flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        srv.stop()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
