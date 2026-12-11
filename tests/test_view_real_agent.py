@@ -44,7 +44,7 @@ def check(ok, what, detail=''):
 
 def main() -> None:
     # always: the real agent may run lab.view without asking (claude -p cannot ask), from its lab worktree as is
-    check('--allowedTools=Bash(python3 -m lab.view:*)' in chat.AGENT and chat.AGENT[-1].startswith('--allowedTools='),
+    check('--allowedTools=Bash(python3 -m lab.view:*)' in chat.AGENT and '--allowedTools' not in chat.AGENT,
           "the agent's command allows lab.view, each rule in one --allowedTools= argument", chat.AGENT)
     r = subprocess.run([sys.executable, '-m', 'lab.view', '--help'], cwd=tempfile.gettempdir(), env=chat.agent_env(),
                        capture_output=True, text=True, timeout=60)

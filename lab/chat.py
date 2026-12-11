@@ -65,6 +65,8 @@ def agent_env() -> dict:
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join([str(ROOT)] + [p for p in env.get('PYTHONPATH', '').split(os.pathsep) if p])
     return env
+
+
 CHAT_HTML = Path(__file__).resolve().parent / 'chat.html'
 SLEEP = Path(__file__).resolve().parent / 'sleep.py'  # F4's sleep tool; the prompt names it once it is here
 
