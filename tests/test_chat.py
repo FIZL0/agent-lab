@@ -86,28 +86,30 @@ fake_ar = Path(tempfile.mkdtemp(prefix='lab-ar-'))
     ':root{\n  --bg:#fafafa; --accent:#c96442; --sans:"Inter",sans-serif;\n}\n'
     '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111}}\n'
     ':root[data-theme="dark"]{\n  --bg:#262624; --accent:#d97757; color-scheme:dark}\n')
-rule = S.tokens(fake_ar)
-check(rule.startswith('#chat,#chatb{') and '--sans:"Inter",sans-serif' in rule, 'the tokens come from the install')
+css = fake_ar / 'page' / '010-shared.css'
+rule = S.tokens(css)
+check(rule.startswith('#chat,#chatb{') and '--sans:"Inter",sans-serif' in rule, "the tokens come from the file")
 check(rule.index('--bg:#fafafa') < rule.index('--bg:#262624') and '--bg:#111' not in rule,
       'its dark theme goes over its light one (always dark)')
-check(S.tokens(fake_ar / 'none') == '#chat,#chatb{' + S.FALLBACK + '}', 'with no agent-runner, the stand-in tokens')
-old_env = os.environ.get('AGENT_RUNNER_CHECKOUT')
-(fake_ar / 'co' / 'agent_runner').mkdir(parents=True)
-(fake_ar / 'page').rename(fake_ar / 'co' / 'agent_runner' / 'page')
-os.environ['AGENT_RUNNER_CHECKOUT'] = str(fake_ar / 'co')
-check(S.install() == fake_ar / 'co' / 'agent_runner', 'AGENT_RUNNER_CHECKOUT is looked at first')
-check('--accent:#d97757' in C.chat_html('x'), 'the chat page carries those tokens')
-if old_env is None:
-    del os.environ['AGENT_RUNNER_CHECKOUT']
-else:
-    os.environ['AGENT_RUNNER_CHECKOUT'] = old_env
-shutil.rmtree(fake_ar, ignore_errors=True)
-real = S.install()
+check(S.tokens(fake_ar / 'none') == S.tokens(None) == '#chat,#chatb{' + S.FALLBACK + '}',
+      'with no file, the stand-in tokens')
+check('--accent:#d97757' in C.chat_html('x', style=css), 'the chat page carries those tokens')
+
+
+class Styled:
+    def __init__(self, hook):
+        self.chat_style = hook
+
+
+check(S.style_file(Styled(lambda: css)) == css and S.style_file(object()) is None and
+      S.style_file(Styled(lambda: 1 / 0)) is None, "the file is the adapter's chat_style(), none when it has none or fails")
+real = S.style_file(load(ROOT / 'adapters' / 'agent_runner'))
 if real is None:
-    print('skip the installed agent-runner tokens check: no agent-runner here')
+    print("skip the agent-runner tokens check: no agent-runner install or checkout here")
 else:
     check('--surface:' in S.tokens(real) and '--serif:' in S.tokens(real) and S.FALLBACK not in S.tokens(real),
-          f"agent-runner's own tokens are read from {real}")
+          f"agent-runner's adapter gives its own tokens, from {real}")
+shutil.rmtree(fake_ar, ignore_errors=True)
 
 tmp = Path(tempfile.mkdtemp(prefix='lab-chat-'))
 os.environ['XDG_CACHE_HOME'] = str(tmp / 'cache')  # the default place for lab worktrees and patches

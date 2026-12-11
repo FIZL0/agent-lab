@@ -156,6 +156,25 @@ class AgentRunnerAdapter(Adapter):
         return ('You edit the agent_runner run page in this checkout: only files under agent_runner/page/ and '
                 'agent_runner/web_page.html. Read docs/STYLE.md and the docs/style file for the area first.')
 
+    def chat_style(self) -> Path | None:
+        """The lab chat sidebar's tokens: the run page's 010-shared.css in the install the `agent-runner` command
+        runs from (its script's interpreter's site-packages), else in the checkout the lab started from."""
+        import shutil  # here, not at the top: the imports stay as other work has them
+        part = Path('page') / '010-shared.css'
+        cmd = shutil.which('agent-runner')
+        if cmd:
+            try:
+                first = Path(cmd).read_text(encoding='utf-8', errors='replace').splitlines()[0]
+            except (OSError, IndexError):
+                first = ''
+            if first.startswith('#!') and first[2:].split():
+                venv = Path(first[2:].split()[0]).parent.parent
+                for pkg in sorted(venv.glob('lib/python*/site-packages/agent_runner')):
+                    if (pkg / part).is_file():
+                        return pkg / part
+        mine = self.origin() / 'agent_runner' / part
+        return mine if mine.is_file() else None
+
     def file_task(self, title: str, patch, files: list[str], branch: str) -> tuple[bool, str]:
         """Files `run plan add F` with a task that applies the patch; (ok, what it said)."""
         text = (f'Lab change: {title}. Apply the patch {patch} (made in the lab chat, branch {branch}) '

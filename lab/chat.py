@@ -4,8 +4,7 @@
     python3 -m lab.chat --adapter examples/hello [--port N] [--bind ADDR] [--token T] [--agent CMD]
     open the printed /lab/chat URL
 
-- The chat is a sidebar in agent-runner's look (its dark theme and fonts, read from its install: lab/chat_style.py),
-  opened and closed by the Chat button in the lab's bar; closed at first on a narrow window. Its mic puts spoken words
+- The chat is a dark sidebar whose colours and fonts are the project's own tokens (lab/chat_style.py), opened and closed by the Chat button in the lab's bar; closed at first on a narrow window. Its mic puts spoken words
   in the box, as the run page's does.
 - Tap: switch on "tap", tap an element on the page, and the chat says it in plain words (`Tapped: "Send" on the Phone
   layout of Needs you`); the agent gets where it is too (a selector path, its text, its box) and the page width.
@@ -21,7 +20,8 @@ What the chat asks of the adapter, each one optional (the default is in brackets
 - `point(worktree)`: show the page from that checkout [page_dir moved to the same place in it];
 - `chat_paths()`: the paths the agent may change, relative to the checkout [page_dir's];
 - `chat_brief()`: the prompt's first sentence: what the agent edits and what to read first [names chat_paths()];
-- `file_task(title, patch, files, branch)`: file a task that applies the patch; returns (ok, what it said) [none].
+- `file_task(title, patch, files, branch)`: file a task that applies the patch; returns (ok, what it said) [none];
+- `chat_style()`: the CSS file whose `:root` tokens the sidebar takes (lab/chat_style.py) [a stand-in set].
 """
 from __future__ import annotations
 
@@ -246,12 +246,12 @@ class Chat:
         return got
 
 
-def chat_html(name: str = 'project', token: str = server.TOKEN) -> str:
+def chat_html(name: str = 'project', token: str = server.TOKEN, style=None) -> str:
     """The lab frame with the chat pane beside it."""
     page = server.frame_html(name, token)
     page = page.replace('<body><nav>', '<body><div id="lab"><nav>', 1)
     page = page.replace('</main><script>', '</main></div><script>', 1)
-    side = CHAT_HTML.read_text(encoding='utf-8').replace('/*CHAT_TOKENS*/', chat_style.tokens(), 1)
+    side = CHAT_HTML.read_text(encoding='utf-8').replace('/*CHAT_TOKENS*/', chat_style.tokens(style), 1)
     return page.replace('</body>', side + '</body>', 1)
 
 
@@ -280,7 +280,7 @@ class ChatAdapter(Adapter):
     def answer(self, request: Request) -> Answer | None:
         method, path, chat = request.method.upper(), request.path, self.chat
         if method == 'GET' and path == '/lab/chat':
-            return Answer.of_text(chat_html(self.name, self.token), type='text/html; charset=utf-8')
+            return Answer.of_text(chat_html(self.name, self.token, chat_style.style_file(self.inner)), type='text/html; charset=utf-8')
         if method == 'GET' and path == '/lab/chat/lines':
             with chat.lock:
                 return Answer.of_json(list(chat.lines))
