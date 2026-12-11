@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The lab server: shows a project's page, fed by its adapter instead of the project's real state.
 
-    python3 -m lab.server examples/hello [--port N] [--bind ADDR] [--token T]   open the printed /lab URL
+    python3 -m lab.server --adapter examples/hello [--port N] [--bind ADDR] [--token T]   open the printed /lab URL
 
 /lab shows the page in a frame with a phone 390 / tablet 820 / wide 1280 width switch, and reloads it within about a
 second when one of the adapter's watched files changes. / is the page itself. Every request the page sends is answered
@@ -221,7 +221,7 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('adapter', type=Path, help="the project's adapter.py, or the folder holding it")
+    ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
     ap.add_argument('--port', type=int, default=8790)
     ap.add_argument('--bind', default='127.0.0.1')
     ap.add_argument('--token', default=TOKEN)
