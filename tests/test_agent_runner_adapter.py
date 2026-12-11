@@ -114,7 +114,7 @@ try:
     check(status == 404, 'POST /act runs nothing: no answer')
     check(':root[data-ui=' in adapter.themes_css() and adapter.themes_css() in page,
           'the UI themes are read from the checkout and put in the page')
-    status, _, _ = get('/settings?t=lab')
+    status, _, _ = get('/plan-search?t=lab&q=greet')
     check(status == 404, 'a request the adapter has no answer for is not answered')
 finally:
     srv.shutdown()

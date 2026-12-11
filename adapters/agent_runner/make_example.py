@@ -64,6 +64,41 @@ def make(out: Path) -> Path:
                       'url': '', 'copy': '', 'lead': 'Concept K9 waits for your pick.'}]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(s, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    make_answers(root, out.with_name('answers.json'), homes=(os.environ.get('REAL_HOME_FOR_LAB', ''),))
+    return out
+
+
+def make_answers(root: Path, out: Path, homes: tuple = ()) -> Path:
+    """Save the demo project's answers to the page's other requests (answers.json, read by answers.py): /settings,
+    /tools, /commands, /page-links, /access and /https-offer, as a run gives them. This machine's name and home
+    folders (`homes`) are written as 'lab' and '~', so nothing of the machine is kept."""
+    import socket
+    from agent_runner import access, devices
+    from agent_runner import ui_model as U
+    from agent_runner.https_offer_actions import offer_actions
+    from agent_runner.page_links import links
+    from agent_runner.web_commands import slash_commands
+    got = {'settings': U.settings(),
+           'tools': devices.page(sys.modules['agent_runner.state'].C,
+                                 devices.channel('127.0.0.1', {}, False, behind=True)),
+           'commands': slash_commands(''), 'page-links': links(),
+           'access': {'ok': True, 'mode': access.mode(root), 'modes': list(access.MODES),
+                      'ask': False},  # the busy run's person chose long ago: no sign-in question over every tab
+           'https-offer': offer_actions(8080)}
+    text = json.dumps(got, indent=1, ensure_ascii=False, default=str)
+    for home in sorted({str(h) for h in (*homes, Path.home()) if str(h) not in ('', '/')}, key=len, reverse=True):
+        text = text.replace(home, '~')
+    host = socket.gethostname()
+    if host:
+        text = text.replace(host, 'lab')
+    got = json.loads(text)
+    for table in got['settings'].get('tables') or []:  # a program found in the home: where it lies there is the machine's
+        for key in table.get('keys') or []:
+            for pick in key.get('picks') or []:
+                if str(pick.get('path', '')).startswith('~/'):
+                    pick['path'] = '~/.local/bin/' + Path(pick['path']).name
+    text = json.dumps(got, indent=1, ensure_ascii=False)
+    out.write_text(text + '\n', encoding='utf-8')
     return out
 
 
@@ -77,6 +112,11 @@ def main(argv: list[str]) -> int:
         print(f'no agent-runner checkout at {a.checkout}', file=sys.stderr)
         return 2
     sys.path.insert(0, str(a.checkout.resolve()))
+    # an empty home, so this machine's own settings, devices and skills stay out of what is saved
+    os.environ['REAL_HOME_FOR_LAB'] = str(Path.home())
+    os.environ['HOME'] = tempfile.mkdtemp(prefix='lab-home-')
+    for k in ('XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME'):
+        os.environ.pop(k, None)
     print(make(a.out.resolve()))
     return 0
 
