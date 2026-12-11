@@ -108,6 +108,8 @@ class Chat:
         self.worktree = Path(worktree) if worktree else None
         self.branch = ''
         self.url = ''  # the lab's /lab URL with its token, set by serve()
+        self.base = ''  # the lab's bare address (http://host:port), set by serve(): lab/sleep.py wants this
+        self.token = server.TOKEN  # the lab's token, set by serve()
         if self.worktree is not None:
             self.branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=self.worktree, check=False).strip()
             self.point(self.worktree)
@@ -164,10 +166,11 @@ class Chat:
             brief = ('You edit the page in this checkout: only files under ' +
                      ', '.join(p + '/' for p in self.paths()) + '.')
         sleep = ''
-        if self.url and SLEEP.is_file():  # the page can be put to sleep (lab/sleep.py) to try going to the background
+        if self.base and SLEEP.is_file():  # the page can be put to sleep (lab/sleep.py) to try going to the background
+            lab = f'{self.base} --token {shlex.quote(self.token)}'
             sleep = (f'\nTo see how the page behaves after time in the background, put it to sleep: '
-                     f'`python3 -m lab.sleep {self.url} --seconds 300 --kind lock|tab [--real S]` (run from {ROOT}), '
-                     f'then wake it with `python3 -m lab.sleep {self.url} --wake`.')
+                     f'`python3 -m lab.sleep {lab} --seconds 300 --kind lock|tab [--real S]` (run from {ROOT}), '
+                     f'then wake it with `python3 -m lab.sleep {lab} --wake`.')
         return (f'{brief} The person looked at these elements:\n{where}\n\nThey ask: {said}\n'
                 f'Make the change, then say in one or two lines what you changed.{sleep}')
 
@@ -310,7 +313,9 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
     chat = chat or Chat(adapter)
     srv = server.serve(ChatAdapter(adapter, chat, token), port, bind, token)
     host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
-    chat.url = f'http://{host}:{srv.server_address[1]}/lab?t={quote(token, safe="")}'
+    chat.base = f'http://{host}:{srv.server_address[1]}'
+    chat.token = token
+    chat.url = f'{chat.base}/lab?t={quote(token, safe="")}'
     return srv, chat
 
 
