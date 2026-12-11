@@ -21,7 +21,6 @@ hello = load(ROOT / 'examples' / 'hello')
 check(isinstance(hello, Adapter) and hello.name == 'hello', 'examples/hello loads as an Adapter named hello')
 check((hello.page_dir / 'index.html').is_file(), 'its page dir holds index.html')
 check([p.name for p in hello.watch()] == ['index.html'], 'its watched files are the page files')
-check(hello.start == '/', 'its frame starts at /')
 
 data = hello.example()
 check(data.get('greeting') == 'Hello from the lab', 'its example data reads from hello.json')
@@ -35,30 +34,38 @@ check(hello.answer(Request('get', '/hello')) is not None, 'the method is matched
 check(hello.answer(Request('POST', '/hello')) is None, 'POST /hello has no answer')
 check(hello.answer(Request('GET', '/nope')) is None, 'an unknown request has no answer')
 
-# load(): a direct file path, make(), and refusals
+# load(): a direct file path, inline data, function answers, and refusals
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     (tmp / 'page').mkdir()
     (tmp / 'page' / 'a.html').write_text('<p>a</p>')
     (tmp / 'adapter.py').write_text(
         'from lab.adapter import Adapter, Answer\n'
-        'def make():\n'
-        "    return Adapter(page_dir=__file__.rsplit('/', 1)[0] + '/page', example={'n': 1},\n"
-        "                   answers={('POST', '/say'): lambda a, r: Answer.of_json({'said': r.json()['x']}),\n"
-        "                            '/text': Answer.of_text('hi')})\n")
+        "ADAPTER = Adapter(page_dir=__file__.rsplit('/', 1)[0] + '/page', example='just text',\n"
+        "                  answers={('POST', '/say'): lambda a, r: Answer.of_json({'said': r.json()['x']}),\n"
+        "                           '/maybe': lambda a, r: None,\n"
+        "                           '/text': Answer.of_text('hi')})\n")
     made = load(tmp / 'adapter.py')
-    check(made.example() == {'n': 1}, 'make() adapters load, with inline example data')
+    check(made.example() == 'just text', 'a plain string is inline example data, not a file')
     said = made.answer(Request('POST', '/say', body=b'{"x": 5}'))
     check(said is not None and said.json() == {'said': 5}, 'a function answer reads the request body')
+    check(made.answer(Request('GET', '/maybe')) is None, 'a function that returns None has no answer')
     text = made.answer(Request('GET', '/text'))
     check(text.body == b'hi' and text.type.startswith('text/plain'), 'a ready Answer is given as it is')
+
+    class Bare(Adapter):
+        def __init__(self):
+            self.page_dir = tmp / 'page'
+    bare = Bare()
+    check(bare.example() is None and bare.answer(Request('GET', '/x')) is None,
+          'a subclass that skips the base constructor still works')
     (tmp / 'bad').mkdir()
     (tmp / 'bad' / 'adapter.py').write_text('X = 1\n')
     try:
         load(tmp / 'bad')
-        check(False, 'an adapter.py with neither ADAPTER nor make() is refused')
+        check(False, 'an adapter.py with no ADAPTER is refused')
     except ValueError:
-        check(True, 'an adapter.py with neither ADAPTER nor make() is refused')
+        check(True, 'an adapter.py with no ADAPTER is refused')
     try:
         load(tmp / 'none')
         check(False, 'a missing adapter is refused')
