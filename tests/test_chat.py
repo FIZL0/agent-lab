@@ -147,6 +147,10 @@ try:
               'Phone layout of Greeting' in chat.prompt('x') and 'only files under page/' in chat.prompt('x'),
               "the agent's prompt carries the selector detail, the plain words and the page folder")
         check(chat.url == f'{base}/lab?t={T}', 'the chat knows its lab URL')
+        asked = chat.prompt('take a shot: python3 -m lab.view shot, then `python3 -m lab.view record --tap h1`')
+        views = asked.split('python3 -m lab.view ')[1:]
+        check(len(views) >= 2 and all(v.startswith(chat.url + ' ') for v in views),
+              "a lab.view command the person's ask wrote with no page address gets the lab's address")
         sleep_tool = C.SLEEP
         C.SLEEP = tmp / 'no-sleep.py'
         check('lab.sleep' not in chat.prompt('x'), 'with no lab/sleep.py the prompt names no sleep tool')

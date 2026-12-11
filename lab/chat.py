@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -69,6 +70,13 @@ def agent_env() -> dict:
 
 CHAT_HTML = Path(__file__).resolve().parent / 'chat.html'
 SLEEP = Path(__file__).resolve().parent / 'sleep.py'  # F4's sleep tool; the prompt names it once it is here
+# `python3 -m lab.view shot|record|screen` with no page address before what it does (the person's ask may write so)
+BARE_VIEW = re.compile(r'(python3? -m lab\.view\s+)(?=(?:shot|record|screen)\b)')
+
+
+def fill_view(text: str, url: str) -> str:
+    """Every lab.view command in the text that names no page address gets this one."""
+    return BARE_VIEW.sub(lambda m: m.group(1) + url + ' ', text) if url else text
 
 
 def tap_line(t: dict) -> str:
@@ -195,6 +203,7 @@ class Chat:
                      f'then wake it with `python3 -m lab.sleep {lab} --wake`.')
         if self.url and getattr(self, 'view', None) is not None:  # the person's screen, and lab/view.py to see it
             sleep += view.prompt_part(self.url, self.view.screen.get(), ROOT)
+        said = fill_view(said, self.url)
         return (f'{brief} The person looked at these elements:\n{where}\n\nThey ask: {said}\n'
                 f'Make the change, then say in one or two lines what you changed.{sleep}')
 
