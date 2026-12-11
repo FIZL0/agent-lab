@@ -271,6 +271,41 @@ try:
             srv.stop()
             vs.drop()
 
+    # --- B6: a page that loads its files by absolute paths (/style.css): a variation's page gets the variation's
+    # file, not the original's, so its agent's lab.view shot and Compare show the variation's edit
+    styled = tmp / 'styled'
+    (styled / 'page').mkdir(parents=True)
+    (styled / 'page' / 'index.html').write_text(
+        '<!doctype html><html><head><link rel="stylesheet" href="/style.css"></head>'
+        '<body><h1>Hi</h1><style>h1{background:url(/dot.png)}</style></body></html>\n')
+    (styled / 'page' / 'style.css').write_text('body{background:#ffffff;height:2000px}\n')
+    repo(styled)
+    recolour = [sys.executable, '-c', 'open("page/style.css", "w").write("body{background:#ff0000;height:2000px}\\n"); '
+                                      'print("red")']
+    plain = Adapter(name='styled', page_dir=styled / 'page', answers={})
+    srv, chat, vs = V.serve(plain, port=0, chat=C.Chat(plain, agent=recolour), count=1)
+    try:
+        base = f'http://127.0.0.1:{srv.server_address[1]}'
+        vs.make('show me a few options', wait=True)
+        check([v['state'] for v in vs.items] == ['ready'], 'B6: the variation is made')
+        page = call(f'{base}/lab/chat/variation/A/?t={T}')[1]
+        check('href="/lab/chat/variation/A/style.css"' in page and 'url(/lab/chat/variation/A/dot.png)' in page,
+              f"B6: a variation's page loads its absolute-path files from the variation: {page[:160]!r}")
+        check('#ff0000' in call(f'{base}/lab/chat/variation/A/style.css?t={T}')[1]
+              and '#ffffff' in call(f'{base}/style.css?t={T}')[1],
+              "B6: there it gets the variation's /style.css; the frame keeps the original's")
+        check('href="/style.css"' in call(f'{base}/?t={T}')[1], "B6: the person's frame page is served as it is")
+        from lab import view  # noqa: E402
+        if not view.browser():
+            print("skip B6's screenshot check: no headless chromium here")
+        else:
+            first = Path(view.shot(chat.url, str(tmp / 'styled-original.png'))['file']).read_bytes()
+            mine = Path(view.shot(vs.view_url('A'), str(tmp / 'styled-A.png'))['file']).read_bytes()
+            check(first != mine, "B6: the variation's lab.view shot differs from the original's")
+    finally:
+        srv.stop()
+        vs.drop()
+
     # --- in chromium: the chat page's toggle swaps the frame's page
     chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
     if not chromium:

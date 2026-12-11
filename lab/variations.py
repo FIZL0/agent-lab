@@ -286,6 +286,20 @@ def variations_html(name: str = 'project', token: str = server.TOKEN, style=None
     return page.replace('</body>', '<script>' + VARIATIONS_JS.read_text(encoding='utf-8') + '</script></body>', 1)
 
 
+# an absolute path the page loads a file by: src="/app.js", href='/style.css', url(/dot.png), @import "/x.css"
+# (not //host/..., and not the lab's own /lab/... routes)
+ABSOLUTE = re.compile(r'''(\b(?:src|href|poster|action)\s*=\s*["']?|\burl\(\s*["']?|@import\s+["'])/(?!/|lab/)''',
+                      re.I)
+
+
+def under_variation(body: bytes, name: str) -> bytes:
+    """A variation's HTML or CSS with its absolute paths put under the variation's own address, so /style.css is
+    the variation's style.css, not the original's (which the person's frame keeps showing at /style.css)."""
+    prefix = f"/lab/chat/variation/{quote(name, safe='')}/"
+    text = body.decode('utf-8', 'surrogateescape')
+    return ABSOLUTE.sub(lambda m: m.group(1) + prefix, text).encode('utf-8', 'surrogateescape')
+
+
 def page_file(base: Path | None, rel: str) -> Path | None:
     """The file at this path under a page folder (a folder is its index.html), never one outside it."""
     if base is None:
@@ -324,7 +338,10 @@ class VariationsAdapter(lab_chat.ChatAdapter):
                 kind = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
                 if kind.startswith('text/') or kind in ('application/javascript', 'application/json'):
                     kind += '; charset=utf-8'
-                return Answer(200, kind, file.read_bytes())
+                body = file.read_bytes()
+                if name != ORIGINAL and kind.split(';')[0] in ('text/html', 'text/css'):
+                    body = under_variation(body, name)
+                return Answer(200, kind, body)
             return self.inner.answer(Request(method, '/' + rel, request.query, request.body))
         if method == 'POST' and (path == '/lab/chat/say' or path.startswith('/lab/chat/variations/')):
             try:
