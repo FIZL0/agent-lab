@@ -150,11 +150,25 @@ try:
         sleep_tool = C.SLEEP
         C.SLEEP = tmp / 'no-sleep.py'
         check('lab.sleep' not in chat.prompt('x'), 'with no lab/sleep.py the prompt names no sleep tool')
-        C.SLEEP = Path(C.__file__)  # stands in for lab/sleep.py being there
-        check(f'python3 -m lab.sleep {chat.url} --seconds 300 --kind lock|tab [--real S]' in chat.prompt('x') and
-              f'python3 -m lab.sleep {chat.url} --wake' in chat.prompt('x'),
-              'with lab/sleep.py the prompt tells the agent how to put the page to sleep and wake it')
         C.SLEEP = sleep_tool
+        lab = f'{base} --token {T}'
+        check(f'python3 -m lab.sleep {lab} --seconds 300 --kind lock|tab [--real S]' in chat.prompt('x') and
+              f'python3 -m lab.sleep {lab} --wake' in chat.prompt('x'),
+              'with lab/sleep.py the prompt tells the agent how to put the page to sleep and wake it')
+        if not C.SLEEP.is_file():
+            print('skip: lab/sleep.py is not here, so the sleep line is not run against it')
+        else:  # run the prompt's own lines with the real lab/sleep.py, as the agent would
+            said = chat.prompt('x')
+            go = said.split('`python3 -m lab.sleep ', 1)[1].split('`', 1)[0].replace('lock|tab [--real S]', 'tab --real 30')
+            wake = said.rsplit('`python3 -m lab.sleep ', 1)[1].split('`', 1)[0]
+            ran = subprocess.run([sys.executable, '-m', 'lab.sleep', *go.split()], cwd=ROOT, capture_output=True, text=True)
+            check(ran.returncode == 0 and json.loads(ran.stdout).get('asleep') is True,
+                  f'the sleep line puts the page to sleep with the real lab/sleep.py ({ran.stderr.strip()})')
+            state = json.loads(call(f'{base}/lab/sleep?t={T}')[1])
+            check(state.get('asleep') is True and state.get('kind') == 'tab', 'the lab says the page is asleep')
+            ran = subprocess.run([sys.executable, '-m', 'lab.sleep', *wake.split()], cwd=ROOT, capture_output=True, text=True)
+            check(ran.returncode == 0 and json.loads(ran.stdout).get('asleep') is False,
+                  f'the wake line wakes the page with the real lab/sleep.py ({ran.stderr.strip()})')
         check(call(f'{base}/lab/chat/say?t={T}')[0] == 405, 'say wants a POST')
         check(call(f'{base}/lab/chat/say?t={T}', raw=b'{nope')[0] == 400, 'say wants JSON')
 
