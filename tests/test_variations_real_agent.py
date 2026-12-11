@@ -3,10 +3,12 @@ variation worktree (the check B3 skipped: B3 gave the variations' agents the cha
 
     LAB_REAL_AGENT=1 python3 tests/test_variations_real_agent.py
 
-It costs two real model turns (a minute or more), so it runs only with LAB_REAL_AGENT=1, and skips with a print when
+T19: then More makes one more take (C) on the same ask, whose agent takes a screenshot too.
+
+It costs three real model turns (a few minutes), so it runs only with LAB_REAL_AGENT=1, and skips with a print when
 `claude` or a headless chromium is missing. tests/test_variations.py checks the same path with a stand-in agent.
 
-It passes when both variations are ready, each changed the page in its own worktree, the lab saw a screenshot asked
+It passes when the three variations are ready, each changed the page in its own worktree, the lab saw a screenshot asked
 for from each variation's agent (GET /lab/view/screen, which only lab.view asks for), and a screenshot file exists.
 """
 import json
@@ -75,10 +77,14 @@ def main() -> None:
             made = vs.make('Show me a few variations of how the heading could look better. After your edit, take a '
                            'screenshot of my screen with python3 -m lab.view shot --out shot.png (in your folder) '
                            'and look at it. Say in one line what you changed.', wait=True)
+            check(made == ['A', 'B'], 'two variations started', made)
+            # T19: More (a second set of takes, here one) on the same ask, its agent taking a screenshot too
+            more = vs.more(count=1, wait=True)
+            check(more == ['C'], 'More started one more variation', more)
             took = time.time() - t0
             said = [ln['text'] for ln in c.lines if ln['who'] in ('agent', 'lab')]
             print(f'the variations took {took:.0f} s; the chat said: ' + ' | '.join(said))
-            check(made == ['A', 'B'], 'two variations started', made)
+            made += more
             st = {v['name']: v for v in vs.items}
             for name in made:
                 v = st[name]
