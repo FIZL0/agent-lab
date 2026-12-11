@@ -143,7 +143,11 @@ class Variations:
         """The chat's prompt with the view pointed at this variation's page: the person's frame shows the original,
         so lab.view on the chat's address would show the page without this variation's edits."""
         url = self.chat.url
-        if not url or not self.chat.base or url not in text:
+        if not url or not self.chat.base:
+            return text
+        # a lab.view command with no page address (the person's ask may write one so): it gets this variation's
+        text = BARE_VIEW.sub(lambda m: m.group(1) + self.view_url(name) + ' ', text)
+        if url not in text:
             return text
         text = text.replace(url, self.view_url(name))
         text = text.replace("After your edit the person's frame reloads by itself; take a shot again to check.",
@@ -288,6 +292,8 @@ def variations_html(name: str = 'project', token: str = server.TOKEN, style=None
 
 # an absolute path the page loads a file by: src="/app.js", href='/style.css', url(/dot.png), @import "/x.css",
 # import x from '/x.js', import('/x.js') (not //host/..., and not the lab's own /lab/... routes)
+# `python3 -m lab.view shot|record|screen` with no page address before what it does
+BARE_VIEW = re.compile(r'(python3? -m lab\.view\s+)(?=(?:shot|record|screen)\b)')
 ABSOLUTE = re.compile(r'''(\b(?:src|href|poster|action)\s*=\s*["']?|\burl\(\s*["']?|@import\s+["']'''
                       r'''|\bfrom\s*["']|\bimport\s*\(?\s*["'])/(?!/|lab/)''', re.I)
 SRCSET = re.compile(r'''(\bsrcset\s*=\s*)(["'])(.*?)\2''', re.I | re.S)

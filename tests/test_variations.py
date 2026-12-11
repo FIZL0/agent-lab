@@ -313,6 +313,31 @@ try:
         srv.stop()
         vs.drop()
 
+    # --- B7: a variation started before the person's frame reports its screen: every lab.view command in its prompt
+    # names the variation's own page address, also one the person's ask wrote without it (as in T19's real run,
+    # where variation A said the command it was given errors without a page address)
+    import re  # noqa: E402
+    quiet = tmp / 'quiet'
+    shutil.copytree(HELLO / 'page', quiet / 'page')
+    repo(quiet)
+    early = Adapter(name='quiet', page_dir=quiet / 'page', answers={})
+    srv, chat, vs = V.serve(early, port=0, chat=C.Chat(early, agent=[sys.executable, '-c', 'print("ok")']), count=1)
+    try:
+        ask = ('Show me a few variations of the heading. After your edit, take a screenshot of my screen with '
+               'python3 -m lab.view shot --out shot.png and look at it; `python3 -m lab.view record --tap h1` too.')
+        check(not chat.view.screen.get()['seen'], 'B7: no screen reported yet')
+        vs.make(ask, wait=True)
+        told = vs.prompt(vs.items[0], 0, [], [])
+        own = vs.view_url('A')
+        after = re.findall(r'python3 -m lab\.view (\S+)', told)
+        check(own in told and after and all(a == own for a in after),
+              f"B7: every lab.view command in the variation's prompt names its own page address: {after}")
+        check('python3 -m lab.view shot --out shot.png' not in told and f'lab.view {own} shot --out shot.png' in told,
+              "B7: the ask's own lab.view command gets the variation's address")
+    finally:
+        srv.stop()
+        vs.drop()
+
     # --- in chromium: the chat page's toggle swaps the frame's page
     chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
     if not chromium:
