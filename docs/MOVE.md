@@ -33,6 +33,8 @@ Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in run
 
 | Item | Goes to | Why / what it needs from agent-runner |
 |---|---|---|
+| `W = L.W`, `web_urls = L.web_urls`, `ROOT = L.ROOT` | adapter | lab_chat reuses lab's `web` handle and checkout root; in core both come from the adapter |
+| `__init__` of `Lab` and `Chat`, inner `do_get`, `do_post`, `watch`, `go` | with their parent row | they are part of it, placed as it is |
 | `AGENT` | core | `claude -p --permission-mode acceptEdits`; overridable (tests pass a fake) |
 | `PLAN` | adapter | `run plan add F`: files a task; the project's own task tool |
 | `tap_line()` | core | formats a tapped element: pure |
@@ -40,7 +42,7 @@ Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in run
 | `Chat.make_worktree()` | core, folder from the adapter | `git worktree add -b lab/<time>` under `.runner/lab/`; then `point()` (adapter) |
 | `Chat.prompt()` | split | core wraps the taps and the ask. The first sentence (only `agent_runner/page/` and `web_page.html`; read `docs/STYLE.md`) is **adapter** text |
 | `Chat.keep()` | split | core: commit, `git format-patch`, save patch, file a task, report. **adapter**: the task text, `--files`, `--pri normal`, the patch folder `.runner/lab/` and the plan command |
-| `point()` | adapter | rebinds `W.PAGE_DIR`, `W.PAGE = W.PageFile(...)`, `web_urls.PAGE_DIR`, `web_urls.PAGE`. This is the main thing agent-runner's `web` must offer: a way to be re-pointed at another page folder |
+| `point()` | adapter | rebinds `W.PAGE_DIR`, `W.PAGE = W.PageFile(...)`, `web_urls.PAGE_DIR`, `web_urls.PAGE` (and `L.W.PAGE_DIR`, the same module, so no effect). This is the main thing agent-runner's `web` must offer: a way to be re-pointed at another page folder |
 | `CHAT` (HTML/CSS/JS), `chat_html()` | core | tap mode, chat lines, Keep it. Needs only the frame's ids `f`, `lab` |
 | `serve()` | split | **core**: routes `/lab/chat`, `/lab/chat/lines`, `/lab/chat/tap\|say\|keep`. **adapter**: replaces `L.page_print`, wraps `W.Handler.do_GET` and `do_POST` |
 | `_print()` | adapter | hashes `W.PAGE_DIR` and `W.PAGE.frame` (second copy of `page_print`: merge both into one core function fed by the adapter's file list) |
