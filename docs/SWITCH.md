@@ -23,7 +23,7 @@ relay (`web_lab.py`) and starts `python3 -m lab` from the folder the setting nam
 ## The setting
 
 - `AGENT_LAB` in the environment, else `lab_path` under a `[lab]` table in `runner.local.toml`, else `~/repos/agent-lab`.
-  (The environment name follows the lab's `AGENT_RUNNER_CHECKOUT`. The setting name is for the agent-runner task to settle.)
+  (The environment name mirrors the lab's `AGENT_RUNNER_CHECKOUT`.)
 - It names the agent-lab folder: the one that holds `lab/` and `adapters/agent_runner/`.
 - `here()` in `web_lab.py` becomes: that folder has `lab/__main__.py` and `adapters/agent_runner/adapter.py`, and
   this checkout has `agent_runner/web.py`. So `/lab/here` still tells the Devices page whether to show the link.
@@ -41,8 +41,10 @@ Stays, with small edits:
   - The `SCRIPT` constant goes.
 - `agent_runner/web.py`: the import and the two `web_lab.route(...)` calls (lines ~86, 189, 329). **No change.**
 - `agent_runner/page/150-shared.js` (`loadLab`, the Devices link): **no change**.
-- `tests/test_web_lab.py`, `tests/test_lab_proxy.py`: stay. The proxy test must start the lab from a path
-  (a fake lab script, or the real agent-lab when present) and skip with a print when it is missing.
+- `tests/test_web_lab.py`: stays as it is.
+- `tests/test_lab_proxy.py`: stays, with two edits. It starts the real lab through `web_lab.start(ROOT)`, and it does
+  `import lab` from `tools/` for `lab.TOKEN` (line ~61). Both change: start from the lab path, use the literal token `lab`
+  (or `web_lab.LAB_TOKEN`). It skips with a print when agent-lab is missing.
 
 Goes (all of it is in agent-lab now):
 
@@ -55,13 +57,12 @@ Goes (all of it is in agent-lab now):
 | `tests/test_lab_shots.py` | `tests/test_shots.py` |
 | `tests/fixtures/lab/busy.json` | `adapters/agent_runner/busy.json` |
 
-Also check when removing: `tests/test_lab_proxy.py` for any use of `tools/lab_chat.py`, `docs/` and the README for mentions
-of `tools/lab.py`, and the `agent_runner/web.py` snapshot calls that only the lab used (for example the `/goals` stub the
-lab faked; B1042). Remove only what nothing else calls.
+Nothing goes away in `web.py` itself: the lab patched it from outside (the `/goals` stub lived in `tools/lab.py`, so it
+goes with that file). Also search `docs/` and the README for mentions of `tools/lab.py` and update them.
 
 ## Order of work
 
-1. Land F11 and the move into agent-lab first (done when `python3 -m lab --adapter adapters/agent_runner --chat` shows the run page).
+1. F11 is in: `python3 -m lab --adapter adapters/agent_runner --chat` starts the lab chat on the run page. Nothing else to wait for.
 2. In agent-runner, one task: add the path setting and re-point `web_lab.py` at `python3 -m lab`. Keep `tools/lab*.py` for now.
 3. Run the lab through the run page once by hand (Devices, lab link) and see the same page as before.
 4. In agent-runner, one task: delete `tools/lab.py`, `tools/lab_chat.py`, their four tests and the fixture. Run its gate.
@@ -81,4 +82,4 @@ Steps 2 and 4 are separate so the old tool works until the new path is proved.
 
 - No agent-runner code was run or changed. The list above comes from reading `web.py`, `web_lab.py`, `tools/`, `tests/`
   and the lab's `docs/MOVE.md`.
-- `tests/test_lab_proxy.py` was only read at its top; whether it needs `tools/lab_chat.py` is for step 2.
+- Line numbers in agent-runner's `web.py` are from today's main checkout and will drift.
