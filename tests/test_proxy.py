@@ -40,6 +40,8 @@ got = proxy.rewrite(page)
 check('root addresses become relative under lab/x/',
       'src="lab/x/?t=lab"' in got and "fetch('lab/x/lab/print')" in got)
 check('a lone / and //host stay', "split('/')" in got and "'//cdn.example/a.js'" in got)
+other = "x.replace('/a b', '');r=new RegExp('/\\\\d+');"
+check('a quoted text with a space or a backslash stays', proxy.rewrite(other) == other)
 check('under another prefix, its last part leads', "fetch('play/x/lab/print')" in proxy.rewrite(page, '/p/play'))
 src = (ROOT / 'lab' / 'proxy.py').read_text(encoding='utf-8')
 check('no agent-runner imports', 'agent_runner' not in src)

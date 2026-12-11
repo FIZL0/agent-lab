@@ -39,7 +39,8 @@ MAX_BODY = 10 * 1024 * 1024
 HOP = {'connection', 'keep-alive', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'proxy-authorization',
        'proxy-authenticate', 'host', 'cookie', 'x-token', 'authorization'}
 NOT_BACK = HOP | {'set-cookie'}  # the lab's own cookie stays with the lab: the proxy lets the browser in
-_ROOT_ADDRESS = re.compile(r'''(["'])/(?=[A-Za-z0-9_.~?-])''')
+# a whole quoted root address: '/' then a path or query, no space, backslash or '//' (so a regex or a label stays)
+_ROOT_ADDRESS = re.compile(r'''(["'])/([A-Za-z0-9_.~?-][^"'\s\\]*)\1''')
 
 
 def lab_command(adapter, token: str = LAB_TOKEN) -> tuple[list[str], Path]:
@@ -60,7 +61,7 @@ def rewrite(page: str, prefix: str = '/lab') -> str:
     """The lab page's root addresses ('/lab/print', "/?t=lab"), made relative to the page's own address <prefix>:
     '<last part of prefix>/x/lab/print'. A lone '/' and '//host' addresses stay."""
     rel = prefix.rstrip('/').rsplit('/', 1)[-1] + '/x/'
-    return _ROOT_ADDRESS.sub(lambda m: m.group(1) + rel, page)
+    return _ROOT_ADDRESS.sub(lambda m: m.group(1) + rel + m.group(2) + m.group(1), page)
 
 
 def target(rest: str, query: str, token: str = LAB_TOKEN) -> str:
