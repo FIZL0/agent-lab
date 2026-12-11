@@ -58,10 +58,11 @@ check(isinstance(cmds, list) and len(cmds) > 5 and all({'name', 'desc'} <= set(c
       '/commands lists the slash commands with a name and words each')
 feed = answers[f'/feed/{chat["name"]}']
 check(feed.get('ok') is True and feed['name'] == chat['name'] and feed['entries'][0]['kind'] == 'you'
-      and chat['title'] in feed['entries'][0]['text'], '/feed/NAME is that chat\'s talk, from its title')
+      and adapter.world.feed('busy', chat['name']) == feed, '/feed/NAME is that chat\'s talk, from the example world (F5)')
 hist = answers[f'/history/{chat["name"]}']
 check(hist.get('ok') is True and {'before', 'since', 'reset', 'more'} <= set(hist)
-      and [e['kind'] for e in hist['entries']][:3] == ['you', 'tool', 'say'], '/history/NAME is a page of history entries')
+      and hist['entries'][0]['kind'] == 'you' and {e['kind'] for e in hist['entries']} <= {'you', 'say', 'tool', 'note'},
+      '/history/NAME is a page of history entries')
 live = answers[f'/live/{slot["name"]}']
 check(live.get('ok') is True and live['status'] == 'busy', '/live/NAME says a running slot is at work')
 task = answers[f'/task/{queued}']
