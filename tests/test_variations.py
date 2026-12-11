@@ -252,6 +252,13 @@ try:
         url = line[len('lab chat: '):] if line.startswith('lab chat: ') else ''
         status, page = call(url) if url else (0, line)
         check(status == 200 and "bar.id='vary'" in page, f'python3 -m lab --chat has the variations: {line!r}')
+        # B2: and the agent's view of the person's screen (lab/view.py): the page carries view.js, /lab/view answers
+        check('/lab/view.js' in page, 'python3 -m lab --chat: the chat page carries the view script')
+        at = url.split('/lab/chat?')[0] if url else ''
+        status, got = call(f'{at}/lab/view/screen?t={T}') if at else (0, '')
+        check(status == 200 and got.startswith('{'), f'python3 -m lab --chat: /lab/view/screen answers: {status}')
+        status, got = call(f'{at}/lab/view/screen?t={T}', {'layout': 'phone', 'width': 390}) if at else (0, '')
+        check(status == 200, f'python3 -m lab --chat: the page can report its screen: {status} {got[:80]}')
     finally:
         proc.terminate()
         proc.wait(10)

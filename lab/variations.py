@@ -326,13 +326,13 @@ class VariationsAdapter(lab_chat.ChatAdapter):
 
 def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str = server.TOKEN,
           chat: lab_chat.Chat | None = None, count: int = COUNT):
-    """Start the lab chat with variations for this adapter; returns (server, chat, variations)."""
-    chat = chat or lab_chat.Chat(adapter)
-    vs = Variations(chat, count)
-    srv = server.serve(VariationsAdapter(adapter, chat, vs, token), port, bind, token)
-    host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
-    chat.url = f'http://{host}:{srv.server_address[1]}/lab?t={quote(token, safe="")}'
-    return srv, chat, vs
+    """Start the lab chat with variations for this adapter; returns (server, chat, variations).
+
+    It is lab.chat.serve(..., vary=True), so the chat has everything that serve gives it too: the agent's view of the
+    person's screen (lab/view.py), and the lab's address and token."""
+    srv, chat = lab_chat.serve(adapter, port, bind, token, chat, vary=True)
+    chat.variations.count = count
+    return srv, chat, chat.variations
 
 
 def main(argv: list[str]) -> int:
