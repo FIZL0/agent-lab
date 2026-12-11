@@ -43,7 +43,12 @@ SCROLL_JS = """[].slice.call(document.querySelectorAll('[data-task]')).filter(fu
   return x.dataset.task === %(id)s && x.getAttribute('aria-expanded') === 'true'; }).forEach(function (x) {
   x.scrollIntoView({block: 'start'}); })"""
 # Turns the walkthrough off as its Skip does, under the key the page itself reads (065-walk.js's walkState).
-WALK_OFF_JS = "localStorage.setItem(walkKey(HKEY || S.snap.project || ''), JSON.stringify({off: true}))"
+# It answers the key it set, or '' while the page does not know its project yet (no Home key, no snapshot).
+WALK_OFF_JS = """(function () {
+  var key = HKEY || (S.snap && S.snap.project) || '';
+  if (key) localStorage.setItem(walkKey(key), JSON.stringify({off: true}));
+  return key;
+})()"""
 
 
 def check(ok, what, detail=''):
@@ -62,8 +67,12 @@ def look(exe, base, task, width):
             pipe.open(width)
             pipe.call('Page.navigate', url=base)  # the page's own origin first, to set its walkthrough key
             pipe.wait_event('Page.loadEventFired')
-            time.sleep(0.5)  # for its first snapshot, which names the project when no Home key does
-            pipe.call('Runtime.evaluate', expression=WALK_OFF_JS)
+            key, deadline = '', time.monotonic() + 15
+            while not key and time.monotonic() < deadline:  # until the page knows its project (Home key or snapshot)
+                key = pipe.call('Runtime.evaluate', expression=WALK_OFF_JS, returnByValue=True)['result'].get('value')
+                key or time.sleep(0.25)
+            if not key:
+                raise RuntimeError('the page never named its project, so its walkthrough could not be turned off')
             pipe.call('Page.navigate', url='about:blank')  # leave it, so the link below is a fresh load
             pipe.wait_event('Page.loadEventFired')
             pipe.call('Page.navigate', url=f'{base}#task-{task}')
@@ -102,7 +111,10 @@ def main() -> None:
         return
     busy = adapter.example()
     running = {s.get('task') for s in busy['sessions']}
-    task = next(q['id'] for q in busy['queue'] if q['id'] not in running)  # one in Up next, not in a slot
+    task = next((q['id'] for q in busy['queue'] if q['id'] not in running), None)  # one in Up next, not in a slot
+    check(task is not None, 'the busy example run has a queued task no slot holds')
+    if task is None:
+        return
     got = adapter.answer(Request('GET', f'/task/{task}'))
     want = json.loads(got.body).get('text') if got else None
     keep = os.environ.get('LAB_SHOTS')
@@ -130,7 +142,9 @@ def main() -> None:
             words = (state.get('words') or {}).get('text') or ''
             check(bool(words) and words == want, f'{name}: its words are the adapter\'s /task answer',
                   f'got {words[:200]!r}, want {str(want)[:200]!r}')
-            title = re.sub(r'^.*?\*\*' + re.escape(task) + r'\*\*\s*', '', words.splitlines()[0] if words else '')
+            first = words.splitlines()[0] if words else ''  # '- [ ] **ID** title | files: ...'
+            title = re.sub(r'^\s*-\s*\[.\]\s*', '', first)
+            title = re.sub(r'^\*\*' + re.escape(task) + r'\*\*\s*', '', title)
             title = re.split(r'\s+\|\s+', title)[0][:40]  # its title, without the line's markdown and fields
             check(bool(title) and title in (state.get('sheet') or ''), f'{name}: the open sheet shows them',
                   f'looked for {title!r} in {state.get("sheet")!r}')
