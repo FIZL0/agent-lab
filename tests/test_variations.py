@@ -72,6 +72,12 @@ check(V.wants_variations('how could we make the heading look better') and V.want
       and not V.wants_variations('make the heading blue') and not V.wants_variations('how can we fix the bug'),
       'an ask for a better look wants variations; a plain one not')
 check([V.name_of(i) for i in (0, 2, 25, 26)] == ['A', 'C', 'Z', 'AA'], 'variations are named A, B, C ...')
+from lab import view as _view  # noqa: E402
+check(_view.page_prefix('http://h:1/lab/chat/variation/B/?t=k') == '/lab/chat/variation/B'
+      and _view.page_prefix('http://h:1/lab?t=k') == '' and _view.page_prefix('h:1') == ''
+      and _view.page_url('http://h:1', 'k', '/x?a=1#two', '/lab/chat/variation/B') ==
+      'http://h:1/lab/chat/variation/B/x?a=1&t=k#two',
+      "B4: lab.view on a variation's address opens that variation's page, the person's path under it")
 
 tmp = Path(tempfile.mkdtemp(prefix='lab-variations-'))
 os.environ['XDG_CACHE_HOME'] = str(tmp / 'cache')
@@ -217,6 +223,53 @@ try:
     vs.make('show me a few options', wait=True)
     check([(v['state'], v['said']) for v in vs.items] == [('ready', 'lab.view found')],
           f"the agent can import lab.view from a variation's worktree: {[v['said'][-80:] for v in vs.items]}")
+
+    # --- B4: a variation's agent runs the lab.view command its prompt gives it, and sees its own variation's page,
+    # not the chat's original one (the person's frame)
+    from lab import view  # noqa: E402
+    if not view.browser():
+        print("skip the variation's own view check: no headless chromium here")
+    else:
+        # the stand-in agent: a tall coloured block of its own on the page, then a shot by the prompt's command
+        painter = [sys.executable, '-c',
+                   'import re, subprocess, sys; p = sys.argv[-1]; '
+                   'n = re.search(r"This is variation (\\w+)", p).group(1); '
+                   'u = re.search(r"python3 -m lab\\.view (\\S+) shot", p).group(1); '
+                   'c = {"A": "red", "B": "blue"}.get(n, "green"); '
+                   'open("page/index.html", "a").write(f"<div style=\\"height:600px;background:{c}\\">{n}</div>\\n"); '
+                   'r = subprocess.run([sys.executable, "-m", "lab.view", u, "shot", "--out", "shot.png"], '
+                   'capture_output=True, text=True); print(u, r.returncode, (r.stdout + r.stderr).strip()[-200:])']
+        seen = tmp / 'seen'  # a project of its own: its chat's branch cannot meet the chats' above
+        shutil.copytree(HELLO / 'page', seen / 'page')
+        shutil.copy(HELLO / 'hello.json', seen / 'hello.json')
+        repo(seen)
+        own = Adapter(name='hello', page_dir=seen / 'page', example=seen / 'hello.json',
+                      answers={'/hello': lambda a, r: a.example()})
+        srv, chat, vs = V.serve(own, port=0, chat=C.Chat(own, agent=painter), count=2)
+        try:
+            base = f'http://127.0.0.1:{srv.server_address[1]}'
+            call(f'{base}/lab/view/screen?t={T}', {'layout': 'phone', 'width': 390, 'height': 700, 'path': '/'})
+            vs.make('show me a few options', wait=True)
+            original = view.shot(chat.url, str(tmp / 'original.png'))
+            first = Path(original['file']).read_bytes()
+            for v in vs.items:
+                shot = Path(v['worktree']) / 'shot.png'
+                check(v['state'] == 'ready' and shot.is_file() and shot.read_bytes() != first,
+                      f"variation {v['name']}'s screenshot shows its own page, not the original: {v['said'][-160:]}")
+            check(all(v['said'].startswith(f"{base}/lab/chat/variation/{v['name']}/?t={T} ") for v in vs.items),
+                  f"each variation's prompt gives lab.view its own page's address: {[v['said'][:70] for v in vs.items]}")
+            told = vs.prompt(vs.items[0], 0, [], [])
+            check(chat.url and chat.url not in told and 'reloads by itself' not in told
+                  and "your variation's own page" in told,
+                  "a variation's prompt never points it at the person's frame, nor says that frame shows its edit")
+            shots = [(Path(v['worktree']) / 'shot.png') for v in vs.items]
+            check(len(shots) == 2 and all(s.is_file() for s in shots) and shots[0].read_bytes() != shots[1].read_bytes(),
+                  "the two variations' screenshots differ from each other")
+            check(vs.state()['showing'] == V.ORIGINAL and not chat.changed(),
+                  "the person's frame still shows the original, its page unchanged")
+        finally:
+            srv.stop()
+            vs.drop()
 
     # --- in chromium: the chat page's toggle swaps the frame's page
     chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')

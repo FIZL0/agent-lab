@@ -131,9 +131,26 @@ class Variations:
         beside = ('\nTakes being made beside yours, at the same time, each in its own direction (stay out of '
                   'theirs):\n' + '\n'.join(siblings)) if siblings else ''
         before = ('\nTakes already made, which yours must differ from:\n' + '\n'.join(others)) if others else ''
-        return (self.chat.prompt(v['ask'], taps) +
+        return (self.own_view(self.chat.prompt(v['ask'], taps), v['name']) +
                 f"\n\nThis is variation {v['name']}: the person will toggle between several variations of this ask "
                 f'and keep one. Make {take}; keep it different from the other variations.{beside}{before}')
+
+    def view_url(self, name: str) -> str:
+        """The lab address of this variation's own page (served from its worktree), for its agent's lab.view."""
+        return f"{self.chat.base}/lab/chat/variation/{quote(name, safe='')}/?t={quote(self.chat.token, safe='')}"
+
+    def own_view(self, text: str, name: str) -> str:
+        """The chat's prompt with the view pointed at this variation's page: the person's frame shows the original,
+        so lab.view on the chat's address would show the page without this variation's edits."""
+        url = self.chat.url
+        if not url or not self.chat.base or url not in text:
+            return text
+        text = text.replace(url, self.view_url(name))
+        text = text.replace("After your edit the person's frame reloads by itself; take a shot again to check.",
+                            'After your edit, take a shot again to check it.')
+        return text + (f"\nThe lab.view commands above show your variation's own page (the files in this folder), at "
+                       "the person's screen size; the person's frame keeps showing the original until they pick a "
+                       'variation.')
 
     def make(self, ask: str, count: int | None = None, wait: bool = False) -> list[str]:
         """Start `count` variations of this ask, each in a lab worktree of its own; returns their names."""
