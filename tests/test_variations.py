@@ -152,6 +152,19 @@ try:
         check(until(lambda: len(vs.state()['items']) == 6 and not vs.state()['busy']), 'More makes three more')
         check([v['name'] for v in vs.items[3:]] == ['D', 'E', 'F'], 'named D, E, F')
         check('A: made A' in vs.prompt(vs.items[3], 3, [], ['A: made A']), 'later takes hear of the earlier')
+        # F23: each take of a set has a direction of its own, and More's set new ones, not the first set's again
+        takes = [v['take'] for v in vs.items]
+        check(len(set(takes)) == 6, f'six takes, six different directions: {takes}')
+        prompts = [vs.prompt(v, i, [], []) for i, v in enumerate(vs.items)]
+        check(all(f'Make {v["take"]};' in p for v, p in zip(vs.items, prompts)), "each prompt carries its take's direction")
+        check(all(f'Make {w["take"]};' not in p for i, (v, p) in enumerate(zip(vs.items, prompts))
+                  for j, w in enumerate(vs.items) if i != j), "and no other take's direction as its own")
+        more = prompts[3:]
+        check(all(f"{w['name']}: {w['take']}" in p for v, p in zip(vs.items[3:], more)
+                  for w in vs.items[3:] if w is not v), "each of More's prompts names its siblings' directions")
+        check(all(f"{v['name']}: {v['take']}" not in p for v, p in zip(vs.items[3:], more)),
+              'but not its own as a sibling')
+        check(all(t not in vs.items[3]['take'] for t in takes[:3]), "More's directions are not the first set's")
 
         # while one is still being made, nothing is kept and no second set starts
         with vs.lock:

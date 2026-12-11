@@ -41,9 +41,17 @@ VARIATIONS_JS = Path(__file__).resolve().parent / 'variations.js'
 # an ask for takes rather than for one change: "how could we make X look better", "show me a few options"
 ASK = re.compile(r'\b(look|looks|feel|feels|read|reads) (better|nicer|cleaner)\b|\bvariations?\b'
                  r'|\b(a few|some|several|other|more) (options|takes|alternatives|versions|looks)\b', re.I)
+# one direction per take: the first set uses the first three, each More the next three, so no two takes of a set,
+# and no take of a later set, share a direction (after all of them, they come round again)
 TAKES = ('the smallest change that clearly makes it better',
          'a bolder take: rework the layout, spacing and hierarchy',
-         'a different direction from the other takes: another type, colour or density')
+         'a different direction from the other takes: another type, colour or density',
+         'a quiet, minimal take: strip decoration, more white space, one restrained colour',
+         'a colour-led take: a bold palette or strong contrast, the layout kept as it is',
+         'a typographic take in a clean sans-serif: size, weight and letter spacing; no italics, no serif',
+         'a compact take: tighter spacing and smaller type, more on screen at once',
+         'a playful take: shapes, borders, a small accent or a touch of motion',
+         'a structural take: change the arrangement: alignment, grouping, order, or a panel around it')
 # who made the snapshot commits (they stay inside the lab worktrees, never on a project branch)
 WHO = {'GIT_AUTHOR_NAME': 'agent-lab', 'GIT_AUTHOR_EMAIL': 'lab@localhost',
        'GIT_COMMITTER_NAME': 'agent-lab', 'GIT_COMMITTER_EMAIL': 'lab@localhost'}
@@ -52,6 +60,11 @@ WHO = {'GIT_AUTHOR_NAME': 'agent-lab', 'GIT_AUTHOR_EMAIL': 'lab@localhost',
 def wants_variations(said: str) -> bool:
     """True when the ask is for a few takes ("how could we make X look better"), not for one change."""
     return bool(ASK.search(said or ''))
+
+
+def take_of(i: int) -> str:
+    """The direction of the i-th take (A is 0): one of its own within a set, and new for each More."""
+    return TAKES[i % len(TAKES)]
 
 
 def name_of(i: int) -> str:
@@ -111,11 +124,16 @@ class Variations:
 
     # --- make
     def prompt(self, v: dict, i: int, taps: list[str], others: list[str]) -> str:
-        take = TAKES[i % len(TAKES)]
+        take = v.get('take') or take_of(i)
+        with self.lock:  # the takes made beside this one, at the same time: it cannot see them, so it hears their briefs
+            siblings = [f"{x['name']}: {x['take']}" for x in self.items
+                        if x.get('set') == v.get('set') and x is not v and x.get('take')]
+        beside = ('\nTakes being made beside yours, at the same time, each in its own direction (stay out of '
+                  'theirs):\n' + '\n'.join(siblings)) if siblings else ''
         before = ('\nTakes already made, which yours must differ from:\n' + '\n'.join(others)) if others else ''
         return (self.chat.prompt(v['ask'], taps) +
                 f"\n\nThis is variation {v['name']}: the person will toggle between several variations of this ask "
-                f'and keep one. Make {take}; keep it different from the other variations.{before}')
+                f'and keep one. Make {take}; keep it different from the other variations.{beside}{before}')
 
     def make(self, ask: str, count: int | None = None, wait: bool = False) -> list[str]:
         """Start `count` variations of this ask, each in a lab worktree of its own; returns their names."""
@@ -132,11 +150,12 @@ class Variations:
             start = len(self.items)
         if fresh:
             self.base = self.snapshot(base_wt)
-        made = []
+        made, starts = [], []
         for i in range(start, start + count):
             name = name_of(i)
             at = chat.place() / f"{(chat.branch or 'lab').replace('/', '-')}-{name}-{time.strftime('%H%M%S')}"
-            v = {'name': name, 'worktree': at, 'state': 'making', 'said': '', 'ask': ask}
+            v = {'name': name, 'worktree': at, 'state': 'making', 'said': '', 'ask': ask,
+                 'take': take_of(i), 'set': start}
             try:
                 lab_chat.git('worktree', 'add', '--detach', str(at), self.base, cwd=chat.root)
             except subprocess.CalledProcessError as e:
@@ -145,7 +164,9 @@ class Variations:
             with self.lock:
                 self.items.append(v)
             made.append(name)
-            t = threading.Thread(target=self._run, args=(v, i, taps, others), name=f'lab-variation-{name}',
+            starts.append((v, i))
+        for v, i in starts:  # every take of the set is listed first, so each prompt names all its siblings
+            t = threading.Thread(target=self._run, args=(v, i, taps, others), name=f"lab-variation-{v['name']}",
                                  daemon=True)
             self.threads.append(t)
             t.start()
