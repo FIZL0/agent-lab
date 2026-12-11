@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""The lab server: shows a project's page, fed by its adapter instead of the project's real state.
+
+    python3 -m lab.server examples/hello [--port N] [--bind ADDR] [--token T]   open the printed /lab URL
+
+/lab shows the page in a frame with a phone 390 / tablet 820 / wide 1280 width switch, and reloads it within about a
+second when one of the adapter's watched files changes. / is the page itself. Every request the page sends is answered
+by the adapter (or is one of its page files); nothing reaches or changes the project: the lab writes no file.
+
+The token: a request gets in with `?t=<token>` or the cookie a right `?t` sets, so the page's own requests (which do
+not carry `?t`) get in once the page was opened with it. A wrong or missing token gets 403.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import mimetypes
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:  # so `python3 lab/server.py` finds the lab package too
+    sys.path.insert(0, str(ROOT))
+
+from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
+
+TOKEN = 'lab'
+WIDTHS = {'phone': 390, 'tablet': 820, 'wide': 1280}
+LOOK = 0.3  # s between looks at the watched files
+COOKIE = 'lab_t'
+MAX_BODY = 10 * 1024 * 1024
+
+
+def page_print(adapter: Adapter) -> str:
+    """A print of the adapter's watched files as they are on disk now."""
+    h = hashlib.sha256()
+    for p in adapter.watch():
+        p = Path(p)
+        h.update(str(p).encode())
+        try:
+            h.update(p.read_bytes())
+        except OSError:  # gone or unreadable right now: that is a change too
+            h.update(b'\0missing')
+    return h.hexdigest()[:12]
+
+
+class Lab:
+    """The adapter and the print of its watched files, looked at again by fresh()."""
+
+    def __init__(self, adapter: Adapter, token: str = TOKEN):
+        self.adapter = adapter
+        self.token = token
+        self.print = ''
+        self.lock = threading.Lock()
+        self.fresh()
+
+    def fresh(self) -> bool:
+        """Take the print again; True when the watched files changed."""
+        now = page_print(self.adapter)
+        with self.lock:
+            if now == self.print:
+                return False
+            self.print = now
+            return True
+
+
+FRAME = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>lab: __NAME__</title><style>
+:root{--bg:#e8e8e8;--bar:#fff;--ink:#222;--line:#ccc;--accent:#2563eb}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--bar:#1c1c1c;--ink:#eee;--line:#333;--accent:#6aa0ff}}
+body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;height:100vh}
+nav{padding:6px;display:flex;flex-wrap:wrap;gap:6px;background:var(--bar);border-bottom:1px solid var(--line);align-items:center}
+nav button{font:inherit;padding:4px 10px;color:inherit;background:none;border:1px solid var(--line);border-radius:6px}
+nav button.on{border-color:var(--accent);color:var(--accent)}
+main{flex:1;display:flex;justify-content:center;overflow:auto}
+iframe{border:0;background:#fff;height:100%;max-width:100%}
+</style></head><body><nav>lab: __NAME__ __BUTTONS__<span id="said"></span></nav>
+<main><iframe id="f" src="/?t=__TOKEN__"></iframe></main><script>
+const W=__WIDTHS__,f=document.getElementById('f');
+function width(k){f.style.width=W[k]+'px';localStorage.labWidth=k;
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.w===k));}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>width(b.dataset.w));
+width(W[localStorage.labWidth]?localStorage.labWidth:'phone');
+let seen='';
+async function look(){try{const p=await (await fetch('/lab/print')).text();
+ if(seen&&p!==seen){f.contentWindow.location.reload();document.getElementById('said').textContent='reloaded '+new Date().toLocaleTimeString();}
+ seen=p;}catch(e){}setTimeout(look,500);}
+look();
+</script></body></html>"""
+
+
+def _html(text: str) -> str:
+    return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
+
+
+def frame_html(name: str = 'project', token: str = TOKEN) -> str:
+    buttons = ''.join(f'<button data-w="{k}">{k} {v}</button>' for k, v in WIDTHS.items())
+    return (FRAME.replace('__BUTTONS__', buttons).replace('__TOKEN__', quote(token, safe=''))
+            .replace('__NAME__', _html(name)).replace('__WIDTHS__', json.dumps(WIDTHS)))
+
+
+class Handler(BaseHTTPRequestHandler):
+    """Answers /lab, /lab/print, then the adapter, then the adapter's page files; 404 for the rest."""
+
+    server: 'LabServer'
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt, *args) -> None:  # quiet: the lab's terminal is for its URL
+        pass
+
+    def send(self, status: int, body, type: str = 'text/plain; charset=utf-8', cookie: bool = False) -> None:
+        if isinstance(body, str):
+            body = body.encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        if cookie:
+            self.send_header('Set-Cookie', f'{COOKIE}={quote(self.server.lab.token, safe="")}; Path=/; SameSite=Strict; HttpOnly')
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def _cookie_token(self) -> str | None:
+        for part in (self.headers.get('Cookie') or '').split(';'):
+            k, _, v = part.strip().partition('=')
+            if k == COOKIE:
+                return v
+        return None
+
+    def _handle(self) -> None:
+        url = urlsplit(self.path)
+        query = {k: v[0] if len(v) == 1 else v for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+        length = int(self.headers.get('Content-Length') or 0)
+        if length > MAX_BODY:
+            return self.send(413, 'too big')
+        body = self.rfile.read(length) if length > 0 else b''
+        token = self.server.lab.token
+        given = query.pop('t', None)
+        if given is not None and given != token:
+            return self.send(403, 'wrong token')
+        if given is None and self._cookie_token() != quote(token, safe=''):
+            return self.send(403, 'no token: open the page with ?t=<token>')
+        set_cookie = given is not None
+        path = url.path or '/'
+        if self.command in ('GET', 'HEAD'):
+            if path == '/lab':
+                return self.send(200, frame_html(self.server.lab.adapter.name, token), 'text/html; charset=utf-8', set_cookie)
+            if path == '/lab/print':
+                return self.send(200, self.server.lab.print, cookie=set_cookie)
+        method = 'GET' if self.command == 'HEAD' else self.command
+        try:
+            got = self.server.lab.adapter.answer(Request(method, path, query, body))
+        except Exception as e:  # an adapter bug: say it, keep serving
+            return self.send(500, f'the adapter failed: {type(e).__name__}: {e}')
+        if got is not None:
+            if not isinstance(got, Answer):
+                got = Answer.of_json(got)
+            return self.send(got.status, got.body, got.type, set_cookie)
+        if method == 'GET':
+            file = self._page_file(path)
+            if file is not None:
+                kind = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
+                if kind.startswith('text/') or kind in ('application/javascript', 'application/json'):
+                    kind += '; charset=utf-8'
+                return self.send(200, file.read_bytes(), kind, set_cookie)
+        return self.send(404, 'not found', cookie=set_cookie)
+
+    def _page_file(self, path: str) -> Path | None:
+        """The page file at this URL path (/ is index.html), or None; never one outside page_dir."""
+        base = Path(self.server.lab.adapter.page_dir).resolve()
+        rel = path.lstrip('/')
+        file = (base / rel).resolve()
+        if file.is_dir():
+            file = file / 'index.html'
+        if file != base and base not in file.parents:
+            return None
+        return file if file.is_file() else None
+
+    do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
+
+
+class LabServer(ThreadingHTTPServer):
+    """The lab's HTTP server: `.lab`, `.stopped` (set by stop()), `.stop()`."""
+
+    daemon_threads = True
+
+    def __init__(self, addr, lab: Lab):
+        super().__init__(addr, Handler)
+        self.lab = lab
+        self.stopped = threading.Event()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self.shutdown()
+        self.server_close()
+
+
+def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str = TOKEN) -> LabServer:
+    """Start the lab for this adapter in daemon threads; returns the server. Its watched files are looked at every
+    LOOK s."""
+    lab = Lab(adapter, token)
+    srv = LabServer((bind, port), lab)
+    threading.Thread(target=srv.serve_forever, name='lab-serve', daemon=True).start()
+
+    def watch() -> None:
+        while not srv.stopped.wait(LOOK):
+            try:
+                lab.fresh()
+            except Exception:  # an adapter's watch() failing must not end the watching
+                pass
+
+    threading.Thread(target=watch, name='lab-watch', daemon=True).start()
+    return srv
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('adapter', type=Path, help="the project's adapter.py, or the folder holding it")
+    ap.add_argument('--port', type=int, default=8790)
+    ap.add_argument('--bind', default='127.0.0.1')
+    ap.add_argument('--token', default=TOKEN)
+    a = ap.parse_args(argv)
+    srv = serve(load(a.adapter), a.port, a.bind, a.token)
+    print(f'lab: http://{a.bind}:{srv.server_address[1]}/lab?t={quote(a.token, safe="")}', flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        srv.stop()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
