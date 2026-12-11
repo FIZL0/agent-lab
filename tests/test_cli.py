@@ -86,6 +86,19 @@ r = subprocess.run([sys.executable, '-m', 'lab', '--adapter', str(ROOT / 'no-suc
 check(r.returncode == 2 and 'cannot load the adapter' in r.stderr and 'Traceback' not in r.stderr,
       f'a missing adapter says so and exits 2: {r.returncode} {r.stderr.strip()!r}')
 
+# --- a port already taken: one line, no traceback, exit 2
+import socket  # noqa: E402
+taken = socket.socket()
+taken.bind(('127.0.0.1', 0))
+taken.listen()
+try:
+    r = subprocess.run([sys.executable, '-m', 'lab', '--adapter', str(HELLO), '--port', str(taken.getsockname()[1])],
+                       cwd=ROOT, capture_output=True, text=True, timeout=30)
+finally:
+    taken.close()
+check(r.returncode == 2 and 'cannot listen' in r.stderr and 'Traceback' not in r.stderr,
+      f'a taken port says so and exits 2: {r.returncode} {r.stderr.strip()!r}')
+
 if FAILED:
     print(f'{len(FAILED)} failed')
     sys.exit(1)

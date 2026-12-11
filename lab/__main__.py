@@ -23,9 +23,7 @@ PORTS = {False: 8790, True: 8791}  # the default port of the lab, and of the lab
 
 def open_url(bind: str, port: int, path: str, token: str) -> str:
     """The URL a person opens: a bind to every address is opened on this machine."""
-    host = '127.0.0.1' if bind in ('', '0.0.0.0', '::') else bind
-    if ':' in host:
-        host = f'[{host}]'
+    host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
     return f'http://{host}:{port}{path}?t={quote(token, safe="")}'
 
 
@@ -45,13 +43,17 @@ def main(argv: list[str]) -> int:
     except Exception as e:  # a missing or broken adapter: say so in one line, not a traceback
         print(f'lab: cannot load the adapter {a.adapter}: {e}', file=sys.stderr)
         return 2
-    if a.chat:
-        srv, _ = lab_chat.serve(adapter, port, a.bind, a.token,
-                                lab_chat.Chat(adapter, agent=shlex.split(a.agent)))
-        print('lab chat: ' + open_url(a.bind, srv.server_address[1], '/lab/chat', a.token), flush=True)
-    else:
-        srv = server.serve(adapter, port, a.bind, a.token)
-        print('lab: ' + open_url(a.bind, srv.server_address[1], '/lab', a.token), flush=True)
+    try:
+        if a.chat:
+            srv, _ = lab_chat.serve(adapter, port, a.bind, a.token,
+                                    lab_chat.Chat(adapter, agent=shlex.split(a.agent)))
+        else:
+            srv = server.serve(adapter, port, a.bind, a.token)
+    except OSError as e:  # the port is taken, or the address is not this machine's
+        print(f'lab: cannot listen on {a.bind}:{port}: {e.strerror or e}', file=sys.stderr)
+        return 2
+    path = '/lab/chat' if a.chat else '/lab'
+    print(('lab chat: ' if a.chat else 'lab: ') + open_url(a.bind, srv.server_address[1], path, a.token), flush=True)
     try:
         while True:
             time.sleep(3600)
