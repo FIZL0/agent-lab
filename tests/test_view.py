@@ -104,7 +104,8 @@ def no_browser_checks(tmp: Path) -> None:
             {'layout': 'wide', 'width': 1280, 'height': 800, 'path': '/#t3'}).encode())
         get(req)
         p = c.prompt('fix the stutter', [])
-        check('python3 -m lab.view ' + c.url in p and 'record --tap' in p and '/#t3 at the wide layout' in p,
+        check('python3 -m lab.view ' + c.url in p and 'record --tap' in p and '--replay' in p
+              and '/#t3 at the wide layout' in p,
               "the agent's prompt has the person's screen and the view's commands", p)
     finally:
         srv.stop()
@@ -115,8 +116,14 @@ def browser_checks(exe: str, tmp: Path) -> None:
     page = root / 'page'
     page.mkdir(parents=True)
     (page / 'index.html').write_text(PAGE, encoding='utf-8')
+    for args in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=lab', '-c', 'user.email=lab@example.invalid',
+                                                 'commit', '-q', '-m', 'page']):
+        subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
     adapter = Adapter(page_dir=page, name='tasks')
+    adapter.chat_dir = lambda _root: tmp / 'labs'  # the lab worktree goes in the test's folder
     srv, c = chat.serve(adapter, chat=chat.Chat(adapter, root=root, agent=['true']))
+    wt = c.make_worktree()  # as the chat does before the agent's first turn: the lab now shows the worktree's page
+    check(Path(adapter.page_dir) == wt / 'page', "the lab shows the lab worktree's page", adapter.page_dir)
     base = f'http://127.0.0.1:{srv.server_address[1]}'
     person = view.Browser(exe)
     try:
@@ -168,9 +175,9 @@ def browser_checks(exe: str, tmp: Path) -> None:
         # mid-reload the frame has no document or body for a moment: read it as empty then
         frame_text = "((document.getElementById('f').contentDocument||{}).body||{}).innerText||''"
         check('MARK' in (person.js(frame_text) or ''), "the person's frame shows the page before the edit")
-        (page / 'index.html').write_text(PAGE.replace('MARK', 'EDITED'), encoding='utf-8')
+        (wt / 'page' / 'index.html').write_text(PAGE.replace('MARK', 'EDITED'), encoding='utf-8')
         got = until(lambda: 'EDITED' in (person.js(frame_text) or ''), 10)
-        check(bool(got), "a page edit reloads the person's frame within 10 s", person.js(frame_text))
+        check(bool(got), "an edit in the lab worktree reloads the person's frame within 10 s", person.js(frame_text))
         after = view.shot(c.url, str(tmp / 'after.png'), exe=exe)
         check(after['width'] == 820, "the view shows the edited page at the person's width after the reload")
     finally:

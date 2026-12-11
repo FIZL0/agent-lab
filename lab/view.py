@@ -13,8 +13,8 @@ what the person sees, before and after it edits the page; the person's frame rel
   clicked since the page loaded. The view opens the same page at the same width, height, scroll and colour scheme.
   State the page keeps only in its script (a sheet opened by a click) is not in the address: `--replay` clicks the
   person's clicks again after the load, or `--tap` opens it.
-- `shot`: a PNG exactly as wide as the person's frame. `--width`, `--height`, `--path`, `--dark/--light` override
-  the person's screen; `--tap SEL` (again for more) taps elements first, `--wait S` waits after them.
+- `shot`: a PNG exactly as wide as the person's frame. `--tap SEL` (again for more) taps elements first, `--wait S`
+  waits after them. Taps are mouse clicks, as in the person's lab frame (a desktop page, not a phone's touch).
 - `record`: taps SEL and keeps every frame the browser paints for `--seconds` (a screencast), plus the page's own
   frame times, so a stutter shows as a long frame: it prints the frames' files, the longest frames (the page's main
   thread busy) and the frames just before and after the longest one to look at.
@@ -109,7 +109,8 @@ def screen_line(s: dict) -> str:
 def prompt_part(url: str, s: dict, root: Path) -> str:
     """What the chat's prompt says about the view: the person's screen and the commands that show it."""
     return (f'\n{screen_line(s)}\nTo see it yourself (run from {root}): `python3 -m lab.view {url} shot` takes a '
-            f'screenshot of that screen (`--tap SEL` taps first); `python3 -m lab.view {url} record --tap SEL` '
+            f'screenshot of that screen (`--tap SEL` taps first; `--replay` repeats the clicks above, for what they '
+            f'opened); `python3 -m lab.view {url} record --tap SEL` '
             f'records the tap frame by frame and lists the long frames (a stutter); look at the files it prints. '
             f"After your edit the person's frame reloads by itself; take a shot again to check.")
 
@@ -427,8 +428,6 @@ def record(url: str, tap: str, seconds: float = 1.5, out: str | None = None, tok
         b.call('Page.stopScreencast')
         b.pump(0.1)
         got = [e['params'] for e in b.events if e.get('method') == 'Page.screencastFrame']
-        if len(got) < 2:  # this browser paints no screencast: shots of the state after instead
-            got += [{'data': base64.b64encode(b.shot()).decode(), 'metadata': {'timestamp': time.time()}}]
     frames = []
     for i, f in enumerate(got):
         file = folder / f'frame-{i:03d}.jpg'
@@ -477,11 +476,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--wait', type=float, default=0.0, help='seconds to wait after the taps (shot)')
     ap.add_argument('--seconds', type=float, default=1.5, help='how long to record after the tap (record)')
     ap.add_argument('--out', help='the PNG (shot) or folder (record) to write; a temporary one by default')
-    ap.add_argument('--width', type=int)
-    ap.add_argument('--height', type=int)
-    ap.add_argument('--path', help="the page's address in the lab, e.g. /#task-F3")
-    ap.add_argument('--dark', action='store_const', const=True, dest='dark')
-    ap.add_argument('--light', action='store_const', const=False, dest='dark')
     a = ap.parse_args(argv)
     base, token = lab_base(a.url, a.token)
     try:
@@ -495,9 +489,6 @@ def main(argv: list[str]) -> int:
     if a.what == 'screen':
         print(json.dumps(s, indent=1))
         return 0
-    for k in ('width', 'height', 'path', 'dark'):
-        if getattr(a, k) is not None:
-            s[k] = getattr(a, k)
     try:
         if a.what == 'shot':
             got = shot(base, a.out, token, s, a.replay, a.tap, a.wait)
