@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Variations in the lab chat: a few takes on one ask, shown as toggles (Original / A / B / C).
 
-    python3 -m lab.variations --adapter examples/hello [--port N] [--bind ADDR] [--token T] [--agent CMD] [--count N]
+    python3 -m lab --chat --adapter examples/hello   (or python3 -m lab.variations --adapter ...)
     open the printed /lab/chat URL
 
-- Asked something like "how could we make the heading look better", the chat's agent makes a few variations instead
+- Asked something like "how could we make the heading look better" ("look better", "variations", "a few options"),
+  the chat's agent makes a few variations instead
   of one change: each in a lab worktree of its own, all started from the chat's page as it is now.
 - The toggles sit above the chat's box. A tap shows that variation in the lab frame (the frame reloads); Original is
   the chat's page without any. Compare puts the original beside the one shown.
@@ -38,8 +39,8 @@ COUNT = 3  # variations made for one ask, and again for each More
 ORIGINAL = 'original'
 VARIATIONS_JS = Path(__file__).resolve().parent / 'variations.js'
 # an ask for takes rather than for one change: "how could we make X look better", "show me a few options"
-ASK = re.compile(r'\b(look|feel|read)s? (better|nicer|cleaner)\b|\bhow (could|can|might|would|should) (we|i|you)\b'
-                 r'|\b(variations?|alternatives?|options|takes|ideas)\b|\bdifferent (ways|looks|versions)\b', re.I)
+ASK = re.compile(r'\b(look|looks|feel|feels|read|reads) (better|nicer|cleaner)\b|\bvariations?\b'
+                 r'|\b(a few|some|several|other|more) (options|takes|alternatives|versions|looks)\b', re.I)
 TAKES = ('the smallest change that clearly makes it better',
          'a bolder take: rework the layout, spacing and hierarchy',
          'a different direction from the other takes: another type, colour or density')
@@ -202,6 +203,10 @@ class Variations:
     def keep(self, name: str) -> dict:
         """This variation's edits become the chat's change; all variations are then dropped. Original drops them."""
         chat = self.chat
+        if self.state()['busy']:
+            said = 'The variations are still being made: keep one once they are all ready.'
+            chat.add('lab', said)
+            return {'ok': False, 'said': said}
         if name != ORIGINAL:
             v = self.find(name)
             if v is None or v['state'] != 'ready':
@@ -215,7 +220,8 @@ class Variations:
                                    check=True, capture_output=True)
             except subprocess.CalledProcessError as e:
                 err = (e.stderr or b'').decode('utf-8', 'replace').strip() if isinstance(e.stderr, bytes) else e.stderr
-                said = f'Variation {name} could not be kept: {err or e}'
+                said = (f'Variation {name} could not be kept: the page changed since the variations were made, so '
+                        f'its edits no longer fit ({err or e}). Ask for new variations.')
                 chat.add('lab', said)
                 return {'ok': False, 'said': said}
         self.drop()
@@ -291,16 +297,16 @@ class VariationsAdapter(lab_chat.ChatAdapter):
                 return Answer.of_json({'error': 'not a JSON object'}, 400)
             if path == '/lab/chat/say':
                 said = str(body.get('text', ''))
-                if wants_variations(said) and not self.chat.busy and not vs.state()['busy']:
+                if wants_variations(said):
                     self.chat.add('person', said)
+                    if self.chat.busy or vs.state()['busy']:
+                        self.chat.add('lab', 'The agent is still at work: ask for variations again once it is done.')
+                        return Answer.of_json({'ok': False, 'variations': True})
                     threading.Thread(target=self._make, args=(said,), daemon=True).start()
                     return Answer.of_json({'ok': True, 'variations': True})
                 if vs.showing != ORIGINAL:  # a plain ask works on the chat's own page: show that one again
                     vs.show(ORIGINAL)
                 return super().answer(request)
-            if path == '/lab/chat/variations/make':
-                threading.Thread(target=self._make, args=(str(body.get('text', '')),), daemon=True).start()
-                return Answer.of_json({'ok': True})
             if path == '/lab/chat/variations/more':
                 threading.Thread(target=vs.more, daemon=True).start()
                 return Answer.of_json({'ok': True})
@@ -336,10 +342,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--bind', default='127.0.0.1')
     ap.add_argument('--token', default=server.TOKEN)
     ap.add_argument('--agent', default=shlex.join(lab_chat.AGENT), help='the agent command; the prompt goes last')
-    ap.add_argument('--count', type=int, default=COUNT, help='variations made for one ask')
     a = ap.parse_args(argv)
     adapter = load(a.adapter)
-    srv, _, _ = serve(adapter, a.port, a.bind, a.token, lab_chat.Chat(adapter, agent=shlex.split(a.agent)), a.count)
+    srv, _, _ = serve(adapter, a.port, a.bind, a.token, lab_chat.Chat(adapter, agent=shlex.split(a.agent)))
     print(f'lab chat: http://{a.bind}:{srv.server_address[1]}/lab/chat?t={quote(a.token, safe="")}', flush=True)
     try:
         while True:

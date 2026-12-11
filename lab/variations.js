@@ -26,8 +26,10 @@ function draw(){const items=st.items||[];bar.hidden=!items.length;if(!items.leng
  const g=document.createElement('span');g.className='gap';kids.push(g);
  kids.push(button('Compare','The original beside it',comparing,()=>{comparing=!comparing;draw();}));
  kids.push(button('More','A few more takes on the same ask',false,()=>vpost('/lab/chat/variations/more'),st.busy));
- kids.push(button('Keep this one','Its edits become the chat\'s change; the other variations go',false,
-  ()=>vpost('/lab/chat/variations/keep',{name:st.showing}).then(look)));
+ const orig=st.showing==='original';
+ kids.push(button(orig?'Keep the original':'Keep this one',orig?'Drop every variation; the page stays as it was':
+  'Its edits become the chat\'s change; the other variations go',false,
+  ()=>vpost('/lab/chat/variations/keep',{name:st.showing}).then(look),st.busy));
  bar.replaceChildren(...kids);compare();}
 async function show(name){st.showing=name;draw();await vpost('/lab/chat/variations/show',{name});look();}
 let seenState='';async function look(){try{const t=await (await fetch('/lab/chat/variations')).text();

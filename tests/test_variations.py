@@ -69,7 +69,8 @@ def until(test, seconds=20):
 
 
 check(V.wants_variations('how could we make the heading look better') and V.wants_variations('show me a few options')
-      and not V.wants_variations('make the heading blue'), 'an ask for a better look wants variations; a plain one not')
+      and not V.wants_variations('make the heading blue') and not V.wants_variations('how can we fix the bug'),
+      'an ask for a better look wants variations; a plain one not')
 check([V.name_of(i) for i in (0, 2, 25, 26)] == ['A', 'C', 'Z', 'AA'], 'variations are named A, B, C ...')
 
 tmp = Path(tempfile.mkdtemp(prefix='lab-variations-'))
@@ -152,6 +153,16 @@ try:
         check([v['name'] for v in vs.items[3:]] == ['D', 'E', 'F'], 'named D, E, F')
         check('A: made A' in vs.prompt(vs.items[3], 3, [], ['A: made A']), 'later takes hear of the earlier')
 
+        # while one is still being made, nothing is kept and no second set starts
+        with vs.lock:
+            vs.items.append({'name': 'G', 'worktree': tmp / 'none', 'state': 'making', 'said': '', 'ask': ''})
+        check(json.loads(call(f'{base}/lab/chat/variations/keep?t={T}', {'name': 'B'})[1])['ok'] is False,
+              'Keep waits until every variation is made')
+        check(json.loads(call(f'{base}/lab/chat/say?t={T}', {'text': 'some other looks?'})[1])['ok'] is False and
+              'still at work' in chat.lines[-1]['text'] and len(vs.items) == 7, 'a second ask for variations waits too')
+        with vs.lock:
+            vs.items.pop()
+
         # keep B: only B's edit becomes the chat's change; the variations go
         call(f'{base}/lab/chat/variations/show?t={T}', {'name': 'B'})
         status, kept = call(f'{base}/lab/chat/variations/keep?t={T}', {'name': 'B'})
@@ -200,7 +211,10 @@ try:
             'fetch("/ping?is="+(m.length?m[m.length-1]:"original"));'
             'const P=parent.document;(function tryB(){if(sessionStorage.tapped)return;'
             'const b=[...P.querySelectorAll("#vary button")].find(x=>x.textContent==="B"&&!x.disabled);'
-            'if(b){sessionStorage.tapped=1;b.click();}else setTimeout(tryB,200);})();};'
+            'if(b){sessionStorage.tapped=1;b.click();}else setTimeout(tryB,200);})();'
+            # shown as B, it taps Compare once: the original opens in a second frame beside
+            'if(m[m.length-1]==="B"&&!sessionStorage.compared){sessionStorage.compared=1;'
+            '[...P.querySelectorAll("#vary button")].find(x=>x.textContent==="Compare").click();}};'
             '</script></body></html>\n')
         repo(web)
         pinged = []
@@ -219,6 +233,9 @@ try:
                 check(pinged[0] == 'original', f'the frame opens on the original: {pinged[:1]}')
                 check(until(lambda: 'B' in pinged, 20), f'tapping the B toggle reloads the frame with B: {pinged}')
                 check(vs.state()['showing'] == 'B', 'and the lab shows B')
+                at = pinged.index('B') if 'B' in pinged else len(pinged)
+                check(until(lambda: 'original' in pinged[at:], 20),
+                      f'Compare opens the original beside B, its requests answered by the adapter: {pinged}')
         finally:
             browser.terminate()
             try:
@@ -226,6 +243,18 @@ try:
             except subprocess.TimeoutExpired:
                 browser.kill()
             srv.stop()
+
+    # --- the usual start, `python3 -m lab --chat`, serves the chat with its variations
+    proc = subprocess.Popen([sys.executable, '-m', 'lab', '--adapter', str(HELLO), '--chat', '--port', '0'],
+                            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        line = proc.stdout.readline().strip()  # its first line is the URL (the process ends on a failure)
+        url = line[len('lab chat: '):] if line.startswith('lab chat: ') else ''
+        status, page = call(url) if url else (0, line)
+        check(status == 200 and "bar.id='vary'" in page, f'python3 -m lab --chat has the variations: {line!r}')
+    finally:
+        proc.terminate()
+        proc.wait(10)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
