@@ -161,6 +161,30 @@ class Pipe:
                 return
             self.events.append(self._read(deadline))
 
+    def settle(self, seconds: float = 0.5) -> None:
+        """Let a just-loaded page settle before clicking or posting: headless chromium cancels a page's own fetches
+        (net::ERR_ABORTED) now and then in the first ~200 ms after the load event. Events that come meanwhile are
+        kept for wait_event."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                chunk = os.read(self._from_r, 65536)
+            except BlockingIOError:
+                time.sleep(0.02)
+                continue
+            if not chunk:
+                raise EOFError('chromium closed its pipe')
+            self._buf += chunk
+        while b'\0' in self._buf:
+            msg, self._buf = self._buf.split(b'\0', 1)
+            self.events.append(json.loads(msg))
+
+    def load(self, url: str) -> None:
+        """Open url in the page, wait for its load event, then settle."""
+        self.call('Page.navigate', url=url)
+        self.wait_event('Page.loadEventFired')
+        self.settle()
+
     def open(self, width: int | None = None, height: int = HEIGHT) -> None:
         """A page target to drive; at this width when given (else the window's)."""
         target = self.call('Target.createTarget', session=False, url='about:blank')['targetId']

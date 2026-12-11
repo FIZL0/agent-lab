@@ -77,8 +77,7 @@ try:
         try:
             pipe.open(1280, 900)
             stand_in = pipe.call('Page.addScriptToEvaluateOnNewDocument', source=STAND_IN)['identifier']
-            pipe.call('Page.navigate', url=url)
-            pipe.wait_event('Page.loadEventFired')
+            pipe.load(url)  # waits for the load event, then lets the page settle before the clicks and the POST
             check(pipe.value(f'!{MIC}.hidden'), 'with a recognizer in the browser, the Mic button shows')
 
             pipe.value(f'{BOX}.value="Make the title"')
@@ -143,8 +142,7 @@ try:
 
             pipe.call('Page.removeScriptToEvaluateOnNewDocument', identifier=stand_in)
             pipe.call('Page.addScriptToEvaluateOnNewDocument', source=NO_RECOGNIZER)
-            pipe.call('Page.navigate', url=url)
-            pipe.wait_event('Page.loadEventFired')
+            pipe.load(url)
             check(pipe.value(f'{MIC}.hidden'), 'with no recognizer in the browser, there is no Mic button')
         finally:
             pipe.close()
