@@ -14,7 +14,7 @@
 
 What the chat asks of the adapter, each one optional (the default is in brackets):
 - `chat_root()`: the project's git checkout [the checkout holding page_dir];
-- `chat_dir(root)`: where lab worktrees and patches go [<root's .git>/lab];
+- `chat_dir(root)`: where lab worktrees and patches go [~/.cache/agent-lab/<project>-<hash>];
 - `point(worktree)`: show the page from that checkout [page_dir moved to the same place in it];
 - `chat_paths()`: the paths the agent may change, relative to the checkout [page_dir's];
 - `chat_brief()`: the prompt's first sentence: what the agent edits and what to read first [names chat_paths()];
@@ -23,7 +23,9 @@ What the chat asks of the adapter, each one optional (the default is in brackets
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -41,6 +43,7 @@ from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
 AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits']  # the agent; the prompt goes last
 CHAT_HTML = Path(__file__).resolve().parent / 'chat.html'
+SLEEP = Path(__file__).resolve().parent / 'sleep.py'  # F4's sleep tool; the prompt names it once it is here
 
 
 def tap_line(t: dict) -> str:
@@ -78,6 +81,7 @@ class Chat:
         self.agent = list(agent) if agent is not None else AGENT
         self.worktree = Path(worktree) if worktree else None
         self.branch = ''
+        self.url = ''  # the lab's /lab URL with its token, set by serve()
         if self.worktree is not None:
             self.branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=self.worktree, check=False).strip()
             self.point(self.worktree)
@@ -86,8 +90,10 @@ class Chat:
         """Where lab worktrees and patches go."""
         if hasattr(self.adapter, 'chat_dir'):
             return Path(self.adapter.chat_dir(self.root))
-        common = Path(git('rev-parse', '--git-common-dir', cwd=self.root).strip())
-        return (common if common.is_absolute() else self.root / common) / 'lab'
+        # outside the project, so it shows no untracked folder; and not under .git, where agents refuse to edit
+        cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+        tag = hashlib.sha256(str(self.root).encode()).hexdigest()[:8]
+        return cache / 'agent-lab' / f'{self.root.name}-{tag}'
 
     def paths(self) -> list[str]:
         if hasattr(self.adapter, 'chat_paths'):
@@ -130,8 +136,13 @@ class Chat:
         else:
             brief = ('You edit the page in this checkout: only files under ' +
                      ', '.join(p + '/' for p in self.paths()) + '.')
+        sleep = ''
+        if self.url and SLEEP.is_file():  # the page can be put to sleep (lab/sleep.py) to try going to the background
+            sleep = (f'\nTo see how the page behaves after time in the background, put it to sleep: '
+                     f'`python3 -m lab.sleep {self.url} --seconds 300 --kind lock|tab [--real S]` (run from {ROOT}), '
+                     f'then wake it with `python3 -m lab.sleep {self.url} --wake`.')
         return (f'{brief} The person looked at these elements:\n{where}\n\nThey ask: {said}\n'
-                'Make the change, then say in one or two lines what you changed.')
+                f'Make the change, then say in one or two lines what you changed.{sleep}')
 
     def say(self, said: str, wait: bool = False) -> None:
         self.add('person', said)
@@ -270,6 +281,8 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
     """Start the lab with its chat for this adapter; returns (server, chat)."""
     chat = chat or Chat(adapter)
     srv = server.serve(ChatAdapter(adapter, chat, token), port, bind, token)
+    host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
+    chat.url = f'http://{host}:{srv.server_address[1]}/lab?t={quote(token, safe="")}'
     return srv, chat
 
 

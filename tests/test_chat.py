@@ -3,6 +3,7 @@
 branch, saves a patch, and files a task only through the adapter's hook (agent-runner's: `run plan add`).
 Ported from agent-runner's tests/test_lab_chat.py."""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -69,6 +70,7 @@ check(C.tap_line({'path': 'nav > button.on', 'text': ' Needs\n you ', 'rect': {'
       'a tap line says where and the width')
 
 tmp = Path(tempfile.mkdtemp(prefix='lab-chat-'))
+os.environ['XDG_CACHE_HOME'] = str(tmp / 'cache')  # the default place for lab worktrees and patches
 try:
     # --- the hello project in a git checkout of its own: a core adapter with no chat hooks
     proj = tmp / 'hello'
@@ -97,6 +99,15 @@ try:
         check(lines[-1]['who'] == 'tap' and 'width 390' in lines[-1]['text'], 'the tap is in the chat, with the width')
         check('main > h1#hi' in chat.prompt('x') and 'only files under page/' in chat.prompt('x'),
               "the agent's prompt carries the tapped element and the page folder")
+        check(chat.url == f'{base}/lab?t={T}', 'the chat knows its lab URL')
+        sleep_tool = C.SLEEP
+        C.SLEEP = tmp / 'no-sleep.py'
+        check('lab.sleep' not in chat.prompt('x'), 'with no lab/sleep.py the prompt names no sleep tool')
+        C.SLEEP = Path(C.__file__)  # stands in for lab/sleep.py being there
+        check(f'python3 -m lab.sleep {chat.url} --seconds 300 --kind lock|tab [--real S]' in chat.prompt('x') and
+              f'python3 -m lab.sleep {chat.url} --wake' in chat.prompt('x'),
+              'with lab/sleep.py the prompt tells the agent how to put the page to sleep and wake it')
+        C.SLEEP = sleep_tool
         check(call(f'{base}/lab/chat/say?t={T}')[0] == 405, 'say wants a POST')
         check(call(f'{base}/lab/chat/say?t={T}', raw=b'{nope')[0] == 400, 'say wants JSON')
 
@@ -107,7 +118,9 @@ try:
         wt = chat.worktree
         check(wt is not None and git('rev-parse', '--abbrev-ref', 'HEAD', cwd=wt).strip().startswith('lab/'),
               'the agent worked in a lab worktree on a lab/* branch')
-        check(wt is not None and (proj / '.git' / 'lab') in wt.parents, "made under the project's .git/lab")
+        place = tmp / 'cache' / 'agent-lab'
+        check(wt is not None and place in wt.parents and '.git' not in wt.parts,
+              'made in the cache folder, outside the project and not under any .git (agents refuse to edit there)')
         check(until(lambda: call(f'{base}/lab/print?t={T}')[1] != first),
               "the agent's edit in the lab worktree reloads the page")
         check('<!-- lab -->' in call(f'{base}/?t={T}')[1], "the page served is the lab worktree's")
@@ -120,7 +133,7 @@ try:
         check(status == 200 and kept['ok'] and kept['files'] == ['page/index.html'], 'Keep it keeps the changed file')
         check(not kept['filed'] and 'patch saved' in kept['said'], 'with no adapter hook it files no task, says where')
         patch = Path(kept['patch'])
-        check(patch.is_file() and '<!-- lab -->' in patch.read_text() and patch.parent == proj / '.git' / 'lab',
+        check(patch.is_file() and '<!-- lab -->' in patch.read_text() and patch.parent == wt.parent,
               'and saves the patch')
         check(git('log', '-1', '--format=%s', cwd=wt).strip() == 'lab: make the heading blue',
               'committed on the lab branch, named by the ask')
@@ -167,6 +180,54 @@ try:
     check(again.branch == chat.branch and again.branch.startswith('lab/'), 'a chat given a worktree knows its branch')
     check(Path(kept['patch']).is_file() and git('log', '-1', '--format=%s', cwd=chat.worktree).strip() == 'lab: again',
           'with the commit and patch kept')
+    # --- in chromium: the chat page's own script taps an element in the frame, Send goes to the agent, the page reloads
+    chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
+    if not chromium:
+        print('skip the browser tap check: no chromium here')
+    else:
+        web = tmp / 'web'
+        (web / 'page').mkdir(parents=True)
+        # once loaded, the page plays the person: a click with tap off, then tap on and a click on the heading's word,
+        # then an ask typed and sent (element.click() and requestSubmit() fire the same events a person's do)
+        (web / 'page' / 'index.html').write_text(
+            '<!doctype html><html><body><main><h1 id="hi">Hello <b class="w big">there</b></h1></main><script>'
+            'fetch("/ping");'
+            'if(!sessionStorage.played){sessionStorage.played=1;setTimeout(()=>{const P=parent.document;'
+            'document.querySelector("#hi b").click();P.getElementById("tapb").click();'
+            'document.querySelector("#hi b").click();'
+            'setTimeout(()=>{P.getElementById("text").value="make it blue";'
+            'P.getElementById("say").requestSubmit();},300);},800);}'
+            '</script></body></html>\n')
+        repo(web)
+        pinged = []
+        page = Adapter(name='web', page_dir=web / 'page', answers={'/ping': lambda a, r: pinged.append(1) or {}})
+        agent = [sys.executable, '-c', 'open("page/index.html", "a").write("<!-- lab -->\\n"); print("blue now")']
+        srv, chat = C.serve(page, port=0, chat=C.Chat(page, agent=agent))
+        browser = subprocess.Popen([chromium, '--headless', '--no-sandbox', '--disable-gpu',
+                                    f'--user-data-dir={tmp / "profile"}', '--window-size=1280,900',
+                                    f'http://127.0.0.1:{srv.server_address[1]}/lab/chat?t={T}'],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if not until(lambda: pinged, 30):
+                print('skip the browser tap check: chromium did not open the frame in 30s')
+            else:
+                check(until(lambda: any(ln['who'] == 'agent' for ln in chat.lines), 20),
+                      'in chromium the chat page sent the ask to the agent')
+                taps = [ln['text'] for ln in chat.lines if ln['who'] == 'tap']
+                check(len(taps) == 1, 'a click with tap off is not a tap; one with tap on is (one tap line)')
+                check(bool(taps) and taps[0].startswith('Tapped h1#hi > b.w.big "there" at ') and
+                      'page width 390px' in taps[0], f'the tap names the element and the frame width: {taps[:1]}')
+                said = [ln['text'] for ln in chat.lines if ln['who'] == 'person']
+                check(said == ['make it blue'], 'what was typed went to the chat')
+                n = len(pinged)
+                check(until(lambda: len(pinged) > n, 10), "in chromium the frame reloads with the agent's edit")
+        finally:
+            browser.terminate()
+            try:
+                browser.wait(10)
+            except subprocess.TimeoutExpired:
+                browser.kill()
+            srv.stop()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
