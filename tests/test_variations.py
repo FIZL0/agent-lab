@@ -258,6 +258,10 @@ try:
                       f"variation {v['name']}'s screenshot shows its own page, not the original: {v['said'][-160:]}")
             check(all(v['said'].startswith(f"{base}/lab/chat/variation/{v['name']}/?t={T} ") for v in vs.items),
                   f"each variation's prompt gives lab.view its own page's address: {[v['said'][:70] for v in vs.items]}")
+            told = vs.prompt(vs.items[0], 0, [], [])
+            check(chat.url and chat.url not in told and 'reloads by itself' not in told
+                  and "your variation's own page" in told,
+                  "a variation's prompt never points it at the person's frame, nor says that frame shows its edit")
             shots = [(Path(v['worktree']) / 'shot.png') for v in vs.items]
             check(len(shots) == 2 and all(s.is_file() for s in shots) and shots[0].read_bytes() != shots[1].read_bytes(),
                   "the two variations' screenshots differ from each other")
