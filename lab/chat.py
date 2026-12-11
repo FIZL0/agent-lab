@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""The lab chat: the lab with a chat pane beside the page.
+
+    python3 -m lab.chat --adapter examples/hello [--port N] [--bind ADDR] [--token T] [--agent CMD]
+    open the printed /lab/chat URL
+
+- Tap: switch on "tap", tap an element on the page, and it goes into the chat with where it is (a selector path,
+  its text, its box) and the page width.
+- Say: what you write (with the tapped elements) goes to an agent (`claude -p`) working in a lab worktree of the
+  project (a git worktree on a lab/* branch); the lab then shows that worktree's page, so the page reloads when the
+  agent edits it.
+- Keep it: commits the change on the lab branch and saves it as a patch. Filing a task that applies it is the
+  adapter's (its `file_task`); with none, the chat says where the patch is.
+
+What the chat asks of the adapter, each one optional (the default is in brackets):
+- `chat_root()`: the project's git checkout [the checkout holding page_dir];
+- `chat_dir(root)`: where lab worktrees and patches go [<root's .git>/lab];
+- `point(worktree)`: show the page from that checkout [page_dir moved to the same place in it];
+- `chat_paths()`: the paths the agent may change, relative to the checkout [page_dir's];
+- `chat_brief()`: the prompt's first sentence: what the agent edits and what to read first [names chat_paths()];
+- `file_task(title, patch, files, branch)`: file a task that applies the patch; returns (ok, what it said) [none].
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:  # so `python3 lab/chat.py` finds the lab package too
+    sys.path.insert(0, str(ROOT))
+
+from lab import server  # noqa: E402
+from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
+
+AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits']  # the agent; the prompt goes last
+CHAT_HTML = Path(__file__).resolve().parent / 'chat.html'
+
+
+def tap_line(t: dict) -> str:
+    """One chat line for a tapped element: where it is and the width."""
+    text = ' '.join(str(t.get('text', '')).split())[:80]
+    r = t.get('rect') or {}
+    box = f"{r.get('x', 0)},{r.get('y', 0)} {r.get('w', 0)}x{r.get('h', 0)}"
+    return (f"Tapped {t.get('path', '?')}" + (f' "{text}"' if text else '') +
+            f" at {box}, page width {t.get('width', '?')}px")
+
+
+def git(*args, cwd: Path, check: bool = True) -> str:
+    return subprocess.run(['git', *args], cwd=cwd, check=check, capture_output=True, text=True).stdout
+
+
+def project_root(adapter: Adapter) -> Path:
+    """The project's git checkout: the adapter's chat_root(), else the checkout holding its page_dir."""
+    if hasattr(adapter, 'chat_root'):
+        return Path(adapter.chat_root()).resolve()
+    return Path(git('rev-parse', '--show-toplevel', cwd=Path(adapter.page_dir)).strip()).resolve()
+
+
+class Chat:
+    """The chat's lines, its lab worktree, the agent, and Keep it, for one project's adapter."""
+
+    def __init__(self, adapter: Adapter, worktree: Path | None = None, agent=None, root: Path | None = None):
+        self.adapter = adapter
+        self.root = Path(root).resolve() if root else project_root(adapter)
+        self.page_rel = Path(adapter.page_dir).resolve().relative_to(self.root)  # before point() moves it
+        self.lines: list[dict] = []
+        self.taps: list[str] = []
+        self.lock = threading.Lock()
+        self.busy = False
+        self.waiting: list[str] = []
+        self.agent = list(agent) if agent is not None else AGENT
+        self.worktree = Path(worktree) if worktree else None
+        self.branch = ''
+        if self.worktree is not None:
+            self.point(self.worktree)
+
+    def place(self) -> Path:
+        """Where lab worktrees and patches go."""
+        if hasattr(self.adapter, 'chat_dir'):
+            return Path(self.adapter.chat_dir(self.root))
+        common = Path(git('rev-parse', '--git-common-dir', cwd=self.root).strip())
+        return (common if common.is_absolute() else self.root / common) / 'lab'
+
+    def paths(self) -> list[str]:
+        if hasattr(self.adapter, 'chat_paths'):
+            return list(self.adapter.chat_paths())
+        return [self.page_rel.as_posix()]
+
+    def point(self, wt: Path) -> None:
+        """Show the page from this checkout (a lab worktree): the lab watches its files and reloads."""
+        if hasattr(self.adapter, 'point'):
+            self.adapter.point(wt)
+        else:
+            self.adapter.page_dir = Path(wt) / self.page_rel
+
+    def add(self, who: str, text: str) -> None:
+        with self.lock:
+            self.lines.append({'who': who, 'text': text, 'at': int(time.time())})
+
+    def tap(self, t: dict) -> str:
+        line = tap_line(t)
+        with self.lock:
+            self.taps.append(line)
+        self.add('tap', line)
+        return line
+
+    def make_worktree(self) -> Path:
+        """A git worktree on a new lab/* branch, made once, from the project checkout's HEAD."""
+        if self.worktree is None:
+            self.branch = 'lab/' + time.strftime('%Y%m%d-%H%M%S')
+            at = self.place() / self.branch.replace('/', '-')
+            at.parent.mkdir(parents=True, exist_ok=True)
+            git('worktree', 'add', '-b', self.branch, str(at), cwd=self.root)
+            self.worktree = at
+            self.point(at)
+        return self.worktree
+
+    def prompt(self, said: str, taps: list[str] | None = None) -> str:
+        where = '\n'.join(self.taps if taps is None else taps) or '(nothing tapped)'
+        if hasattr(self.adapter, 'chat_brief'):
+            brief = self.adapter.chat_brief()
+        else:
+            brief = ('You edit the page in this checkout: only files under ' +
+                     ', '.join(p + '/' for p in self.paths()) + '.')
+        return (f'{brief} The person looked at these elements:\n{where}\n\nThey ask: {said}\n'
+                'Make the change, then say in one or two lines what you changed.')
+
+    def say(self, said: str, wait: bool = False) -> None:
+        self.add('person', said)
+        with self.lock:
+            self.waiting.append(said)
+            if self.busy:
+                self.lines.append({'who': 'lab', 'text': 'The agent is still at work; this goes with the next turn.',
+                                   'at': int(time.time())})
+                return
+            self.busy = True
+
+        def go() -> None:
+            while True:
+                with self.lock:  # every message and tap so far goes in this turn; later ones in the next
+                    asks, taps = self.waiting[:], self.taps[:]
+                    self.waiting.clear()
+                    del self.taps[:len(taps)]
+                    if not asks:
+                        self.busy = False
+                        return
+                try:
+                    wt = self.make_worktree()
+                    r = subprocess.run(self.agent + [self.prompt('\n'.join(asks), taps)], cwd=wt,
+                                       capture_output=True, text=True, timeout=1800)
+                    self.add('agent', (r.stdout or r.stderr or '(no answer)').strip())
+                except Exception as e:  # shown in the chat, the lab goes on
+                    self.add('lab', f'The agent did not run: {e}')
+
+        t = threading.Thread(target=go, name='lab-agent', daemon=True)
+        t.start()
+        if wait:
+            t.join()
+
+    def changed(self) -> list[str]:
+        """The files the lab changed, staged, one path each (new folders and renames as their files)."""
+        if self.worktree is None:
+            return []
+        subprocess.run(['git', 'add', '-A', '--', *self.paths()], cwd=self.worktree, capture_output=True)
+        out = git('diff', '--cached', '--name-only', '--no-renames', cwd=self.worktree, check=False)
+        return [ln.strip() for ln in out.splitlines() if ln.strip()]
+
+    def keep(self, title: str = '') -> dict:
+        """Keep it: commit the lab change on the lab branch, save its patch, and have the adapter file a task."""
+        files = self.changed()
+        if not files:
+            self.add('lab', 'Nothing to keep: the page files are unchanged.')
+            return {'ok': False, 'files': []}
+        wt = self.worktree
+        with self.lock:
+            said = [ln['text'] for ln in self.lines if ln['who'] == 'person']
+        title = title or (said[-1] if said else 'a page change made in the lab')
+        try:
+            git('commit', '-q', '-m', f'lab: {title}', cwd=wt)
+            patch = git('format-patch', '-1', '--stdout', cwd=wt)
+        except subprocess.CalledProcessError as e:
+            self.add('lab', f'Keeping it failed: {(e.stderr or e.stdout or str(e)).strip()}')
+            return {'ok': False, 'files': files}
+        out = self.place() / f"keep-{time.strftime('%Y%m%d-%H%M%S')}.patch"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(patch, encoding='utf-8')
+        branch = self.branch or 'lab'
+        got = {'ok': True, 'files': files, 'patch': str(out), 'said': '', 'filed': False}
+        if hasattr(self.adapter, 'file_task'):
+            try:
+                ok, said_back = self.adapter.file_task(title, out, files, branch)
+            except Exception as e:  # shown in the chat; the commit and patch are kept
+                ok, said_back = False, f'{type(e).__name__}: {e}'
+            got.update(ok=bool(ok), said=said_back, filed=bool(ok))
+            self.add('lab', f'Kept: {said_back}' if ok else f'Committed on {branch} and saved {out}, '
+                                                             f'but filing the task failed: {said_back}')
+        else:
+            got['said'] = f'committed on {branch}, patch saved at {out}'
+            self.add('lab', f'Kept: {got["said"]}')
+        return got
+
+
+def chat_html(name: str = 'project', token: str = server.TOKEN) -> str:
+    """The lab frame with the chat pane beside it."""
+    page = server.frame_html(name, token)
+    page = page.replace('<body><nav>', '<body><div id="lab"><nav>', 1)
+    page = page.replace('</main><script>', '</main></div><script>', 1)
+    return page.replace('</body>', CHAT_HTML.read_text(encoding='utf-8') + '</body>', 1)
+
+
+class ChatAdapter(Adapter):
+    """The project's adapter with the chat's own routes (/lab/chat...) in front of it; the rest goes to it."""
+
+    def __init__(self, inner: Adapter, chat: Chat, token: str = server.TOKEN):
+        self.inner = inner
+        self.chat = chat
+        self.token = token
+
+    @property
+    def name(self):
+        return self.inner.name
+
+    @property
+    def page_dir(self):
+        return self.inner.page_dir
+
+    def watch(self):
+        return self.inner.watch()
+
+    def example(self):
+        return self.inner.example()
+
+    def answer(self, request: Request) -> Answer | None:
+        method, path, chat = request.method.upper(), request.path, self.chat
+        if method == 'GET' and path == '/lab/chat':
+            return Answer.of_text(chat_html(self.name, self.token), type='text/html; charset=utf-8')
+        if method == 'GET' and path == '/lab/chat/lines':
+            with chat.lock:
+                return Answer.of_json(list(chat.lines))
+        if path.startswith('/lab/chat/'):
+            if method != 'POST':
+                return Answer.of_json({'error': 'POST only'}, 405)
+            try:
+                body = request.json() or {}
+            except ValueError:
+                return Answer.of_json({'error': 'not JSON'}, 400)
+            if not isinstance(body, dict):
+                return Answer.of_json({'error': 'not a JSON object'}, 400)
+            if path == '/lab/chat/tap':
+                return Answer.of_json({'line': chat.tap(body)})
+            if path == '/lab/chat/say':
+                chat.say(str(body.get('text', '')))
+                return Answer.of_json({'ok': True})
+            if path == '/lab/chat/keep':
+                return Answer.of_json(chat.keep(str(body.get('title', ''))))
+            return Answer.of_json({'error': 'no such lab route'}, 404)
+        return self.inner.answer(request)
+
+
+def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str = server.TOKEN,
+          chat: Chat | None = None):
+    """Start the lab with its chat for this adapter; returns (server, chat)."""
+    chat = chat or Chat(adapter)
+    srv = server.serve(ChatAdapter(adapter, chat, token), port, bind, token)
+    return srv, chat
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
+    ap.add_argument('--port', type=int, default=8791)
+    ap.add_argument('--bind', default='127.0.0.1')
+    ap.add_argument('--token', default=server.TOKEN)
+    ap.add_argument('--agent', default=shlex.join(AGENT), help='the agent command; the prompt goes last')
+    a = ap.parse_args(argv)
+    adapter = load(a.adapter)
+    srv, _ = serve(adapter, a.port, a.bind, a.token, Chat(adapter, agent=shlex.split(a.agent)))
+    print(f'lab chat: http://{a.bind}:{srv.server_address[1]}/lab/chat?t={quote(a.token, safe="")}',
+          flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        srv.stop()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
