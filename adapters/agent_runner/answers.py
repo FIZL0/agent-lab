@@ -30,7 +30,6 @@ SMALL = {
     'access': {'ok': True, 'mode': 'everyone', 'modes': MODES, 'ask': False},
     'https-offer': {'ok': True, 'offer': False, 'state': 'served', 'action': None},
 }
-NAME = re.compile(r'[cs]\d+')
 
 
 def saved(path: Path = SAVED) -> dict:
@@ -85,7 +84,7 @@ def feed(snap: dict, name: str) -> dict:
 
 def history(snap: dict, name: str) -> dict:
     """GET /history/NAME: the whole made-up talk as one page, in the history's entry shape."""
-    row = session(snap, name) if NAME.fullmatch(name) else None
+    row = session(snap, name)
     if not row:
         return {'ok': False, 'name': name, 'entries': [], 'before': '', 'since': '', 'reset': False, 'more': False,
                 'out': f'{name} has no transcript to read yet.'}
