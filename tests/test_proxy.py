@@ -8,7 +8,7 @@ import tempfile
 import textwrap
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 import threading
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -146,7 +146,12 @@ try:
     r, b = get(P, '/lab/x/?t=' + HOST_TOKEN, headers=h)
     check('the framed page passes through, the host\'s token swapped for the lab\'s',
           r.status == 200 and b'<html' in b.lower())
-    r, b = get(P, '/lab/x/hello', headers=h)
+    # F18: the hello page asks 'hello' by a relative address; from /lab/x/ that is /lab/x/hello
+    framed_at = '/lab/x/?t=' + HOST_TOKEN
+    asks = urljoin(framed_at, 'hello')
+    check('the hello page asks hello by a relative address, which resolves under /lab/x/',
+          b"fetch('hello')" in b and asks == '/lab/x/hello')
+    r, b = get(P, asks, headers=h)
     check('the adapter\'s answer passes through', r.status == 200 and json.loads(b) == json.loads(
         (HELLO / 'hello.json').read_text(encoding='utf-8')))
     check('the lab\'s own cookie is not passed back', r.getheader('Set-Cookie') is None)

@@ -12,7 +12,7 @@
 <h1 id="greeting">…</h1>
 <ul id="items"></ul>
 <script>
-fetch('/hello').then(r => r.json()).then(d => {
+fetch('hello').then(r => r.json()).then(d => {
   document.getElementById('greeting').textContent = d.greeting;
   const ul = document.getElementById('items');
   for (const it of d.items) {
