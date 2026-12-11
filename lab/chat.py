@@ -11,6 +11,8 @@
 - Say: what you write (with the tapped elements) goes to an agent (`claude -p`) working in a lab worktree of the
   project (a git worktree on a lab/* branch); the lab then shows that worktree's page, so the page reloads when the
   agent edits it.
+- View: the chat page tells the lab what the person's frame shows (lab/view.js), and the prompt gives the agent that
+  screen and `python3 -m lab.view` to see it in its own headless browser: screenshots, and recordings of a tap.
 - Keep it: commits the change on the lab branch and saves it as a patch. Filing a task that applies it is the
   adapter's (its `file_task`); with none, the chat says where the patch is.
 
@@ -42,6 +44,7 @@ if str(ROOT) not in sys.path:  # so `python3 lab/chat.py` finds the lab package 
     sys.path.insert(0, str(ROOT))
 
 from lab import chat_style, server  # noqa: E402
+from lab import view  # noqa: E402
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
 AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits']  # the agent; the prompt goes last
@@ -168,6 +171,8 @@ class Chat:
             sleep = (f'\nTo see how the page behaves after time in the background, put it to sleep: '
                      f'`python3 -m lab.sleep {self.url} --seconds 300 --kind lock|tab [--real S]` (run from {ROOT}), '
                      f'then wake it with `python3 -m lab.sleep {self.url} --wake`.')
+        if self.url and getattr(self, 'view', None) is not None:  # the person's screen, and lab/view.py to see it
+            sleep += view.prompt_part(self.url, self.view.screen.get(), ROOT)
         return (f'{brief} The person looked at these elements:\n{where}\n\nThey ask: {said}\n'
                 f'Make the change, then say in one or two lines what you changed.{sleep}')
 
@@ -308,7 +313,8 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
           chat: Chat | None = None):
     """Start the lab with its chat for this adapter; returns (server, chat)."""
     chat = chat or Chat(adapter)
-    srv = server.serve(ChatAdapter(adapter, chat, token), port, bind, token)
+    chat.view = view.ViewAdapter(ChatAdapter(adapter, chat, token))  # the agent's view of the person's screen
+    srv = server.serve(chat.view, port, bind, token)
     host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
     chat.url = f'http://{host}:{srv.server_address[1]}/lab?t={quote(token, safe="")}'
     return srv, chat
