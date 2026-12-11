@@ -53,7 +53,20 @@ from lab import chat_style, inspect_pick, server  # noqa: E402
 from lab import view  # noqa: E402
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
-AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits']  # the agent; the prompt goes last
+# the agent; the prompt goes last. `claude -p` cannot ask for a command's approval, so the lab's own tools (the view's
+# screenshots, the sleep) and Read (to look at the screenshots) are allowed up front; each flag holds one rule with
+# `=`, as --allowedTools alone would take the prompt for a rule too.
+AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits', '--allowedTools=Bash(python3 -m lab.view:*)',
+         '--allowedTools=Bash(python3 -m lab.sleep:*)', '--allowedTools=Read']
+
+
+def agent_env() -> dict:
+    """The agent's environment: PYTHONPATH has the lab, so `python3 -m lab.view` runs from the lab worktree as is."""
+    env = dict(os.environ)
+    env['PYTHONPATH'] = os.pathsep.join([str(ROOT)] + [p for p in env.get('PYTHONPATH', '').split(os.pathsep) if p])
+    return env
+
+
 CHAT_HTML = Path(__file__).resolve().parent / 'chat.html'
 SLEEP = Path(__file__).resolve().parent / 'sleep.py'  # F4's sleep tool; the prompt names it once it is here
 
@@ -178,7 +191,7 @@ class Chat:
         if self.base and SLEEP.is_file():  # the page can be put to sleep (lab/sleep.py) to try going to the background
             lab = f'{self.base} --token {shlex.quote(self.token)}'
             sleep = (f'\nTo see how the page behaves after time in the background, put it to sleep: '
-                     f'`python3 -m lab.sleep {lab} --seconds 300 --kind lock|tab [--real S]` (run from {ROOT}), '
+                     f'`python3 -m lab.sleep {lab} --seconds 300 --kind lock|tab [--real S]` (from this folder, as is), '
                      f'then wake it with `python3 -m lab.sleep {lab} --wake`.')
         if self.url and getattr(self, 'view', None) is not None:  # the person's screen, and lab/view.py to see it
             sleep += view.prompt_part(self.url, self.view.screen.get(), ROOT)
@@ -206,7 +219,7 @@ class Chat:
                         return
                 try:
                     wt = self.make_worktree()
-                    r = subprocess.run(self.agent + [self.prompt('\n'.join(asks), taps)], cwd=wt,
+                    r = subprocess.run(self.agent + [self.prompt('\n'.join(asks), taps)], cwd=wt, env=agent_env(),
                                        capture_output=True, text=True, timeout=1800)
                     self.add('agent', (r.stdout or r.stderr or '(no answer)').strip())
                 except Exception as e:  # shown in the chat, the lab goes on

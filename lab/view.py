@@ -108,7 +108,7 @@ def screen_line(s: dict) -> str:
 
 def prompt_part(url: str, s: dict, root: Path) -> str:
     """What the chat's prompt says about the view: the person's screen and the commands that show it."""
-    return (f'\n{screen_line(s)}\nTo see it yourself (run from {root}): `python3 -m lab.view {url} shot` takes a '
+    return (f'\n{screen_line(s)}\nTo see it yourself (from this folder, as is: no cd): `python3 -m lab.view {url} shot` takes a '
             f'screenshot of that screen (`--tap SEL` taps first; `--replay` repeats the clicks above, for what they '
             f'opened); `python3 -m lab.view {url} record --tap SEL` '
             f'records the tap frame by frame and lists the long frames (a stutter); look at the files it prints. '
