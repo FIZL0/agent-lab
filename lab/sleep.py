@@ -10,9 +10,9 @@ URL is the lab's address (http://127.0.0.1:8790). The chat's agent uses this, th
 Two kinds (see lab/sleep.js for what the page sees):
 - `tab`: left the tab. The page is hidden and its timers slowed; its live connections stay.
 - `lock`: locked the phone (or left a Home Screen app), as iOS Safari does it. The page is hidden, gets pagehide and
-  freeze, its timers stop, and its live connections are cut: the page's script closes its own, a second later the lab
-  closes the live streams it holds, and it answers a new live stream (any text/event-stream answer) with 503 until
-  the wake.
+  freeze, its timers stop, and its live connections are cut: the page's script closes its WebSockets, a second later
+  the lab closes the live streams it holds, and it holds a new live stream (an EventSource's own retry, or any
+  text/event-stream answer) unanswered until the wake, as a network that is down.
 
 `seconds` is how long the page sleeps as it sees it: on the wake its clock jumps by that much. The sleep ends by
 itself after `real` seconds (by default `seconds`), or at once with wake.
@@ -109,6 +109,11 @@ class Sleep:
         s = self.state()
         return s['asleep'] and s['kind'] == 'lock'
 
+    def wait_awake(self, stopped: threading.Event | None = None) -> None:
+        """Wait out a lock sleep (a live stream's retry while the network is down), or until the lab stops."""
+        while self.cuts() and not (stopped and stopped.is_set()):
+            time.sleep(0.05)
+
     def hold(self) -> threading.Event:
         """A live stream starts: the event a lock sleep sets to cut it."""
         ev = threading.Event()
@@ -170,9 +175,13 @@ def stream(handler, live: Live, sleep: Sleep, headers=()) -> None:
         sleep.drop(cut)
 
 
-def framed(cookie_header: str | None) -> bool:
-    """True when the request comes from a page opened in the /lab frame (its cookie)."""
-    for part in (cookie_header or '').split(';'):
+def framed(headers) -> bool:
+    """True when the request comes from a page opened in the /lab frame: the frame's cookie, and not a page the
+    browser says it opens by itself (Sec-Fetch-Dest other than iframe)."""
+    dest = headers.get('Sec-Fetch-Dest')
+    if dest and dest != 'iframe':
+        return False
+    for part in (headers.get('Cookie') or '').split(';'):
         k, _, v = part.strip().partition('=')
         if k == FRAME_COOKIE and v == '1':
             return True

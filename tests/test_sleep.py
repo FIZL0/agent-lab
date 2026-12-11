@@ -29,11 +29,13 @@ def check(ok, what):
         FAILED.append(what)
 
 
-def call(url, data=None, method=None, cookie=None):
+def call(url, data=None, method=None, cookie=None, dest=None):
     """(status, body text, headers) of a request."""
     req = urllib.request.Request(url, data=data, method=method)
     if cookie:
         req.add_header('Cookie', cookie)
+    if dest:
+        req.add_header('Sec-Fetch-Dest', dest)
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, r.read().decode('utf-8'), r.headers
@@ -55,7 +57,7 @@ class Stream:
 
     def __init__(self, port):
         self.conn = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
-        self.conn.request('GET', f'/events?t={T}')
+        self.conn.request('GET', f'/events?t={T}', headers={'Accept': 'text/event-stream'})  # as an EventSource asks
         self.resp = self.conn.getresponse()
         self.status = self.resp.status
         self.data = []
@@ -81,9 +83,9 @@ class Stream:
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>sleepy</title></head><body>
 <p id="v">none</p><script>
-const start=Date.now(), seen=[];
+const start=Date.now(), seen=[];let ticks=0;setInterval(()=>ticks++,100);
 const say=()=>navigator.sendBeacon('/seen',JSON.stringify({v:document.getElementById('v').textContent,
-  seen,hidden:document.hidden,clock:Date.now()-start}));
+  seen,hidden:document.hidden,clock:Date.now()-start,ticks}));
 document.addEventListener('visibilitychange',()=>{seen.push('visibility:'+document.visibilityState);say()});
 addEventListener('pagehide',e=>{seen.push('pagehide:'+e.persisted);say()});
 addEventListener('pageshow',e=>{if(e.persisted){seen.push('pageshow:'+e.persisted);say()}});
@@ -92,7 +94,7 @@ document.addEventListener('resume',()=>{seen.push('resume');say()});
 function connect(){const es=new EventSource('/events');
   es.onopen=()=>{seen.push('open');say()};
   es.onmessage=e=>{document.getElementById('v').textContent=JSON.parse(e.data).v;say()};
-  es.onerror=()=>{seen.push('error:'+es.readyState);say();if(es.readyState===2)setTimeout(connect,500)}}
+  es.onerror=()=>{seen.push('error:'+es.readyState);say()}}  // no reconnect of its own: the browser retries
 connect();
 </script></body></html>"""
 
@@ -138,17 +140,20 @@ try:
     check(status == 200 and s['asleep'] and s['kind'] == 'lock' and s['seconds'] == 300, 'a fake 5-minute lock starts')
     check(live.ended.wait(5), 'the lock cuts the live stream')
     check(wait_for(lambda: lab.sleep.state()['live'] == 0, 5), 'and the lab holds none')
-    again = Stream(port)
-    check(again.status == 503, 'a new live stream while locked gets 503 (the network is down)')
+    retry, asked = [], world['events']  # the browser's own retry while the network is down
+    threading.Thread(target=lambda: retry.append(Stream(port)), daemon=True).start()
+    time.sleep(1)
+    check(not retry and world['events'] == asked,
+          f"a retry of the live stream while locked is held, unanswered ({world['events'] - asked} asked)")
     world['v'] = 3  # the world goes on while the phone sleeps
     check(call(f'{base}/?t={T}')[0] == 200, 'the rest of the page is still answered (a frozen page asks nothing)')
 
     s = json.loads(call(f'{base}/lab/wake?t={T}', data=b'{}', method='POST')[1])
     check(s['asleep'] is False, 'wake ends the sleep')
-    back = Stream(port)
-    check(back.status == 200 and wait_for(lambda: back.data[:1] == [{'v': 3}], 5),
+    check(wait_for(lambda: retry and retry[0].status == 200 and retry[0].data[:1] == [{'v': 3}], 5),
           'on return the page reconnects and gets the current state (v 3, set while it slept)')
-    live.close(), again.close()
+    back = retry[0] if retry else Stream(port)
+    live.close()
 
     status, body, _ = call(f'{base}/lab/sleep?t={T}', data=json.dumps({'seconds': 300, 'kind': 'tab'}).encode(), method='POST')
     check(status == 200 and json.loads(body)['kind'] == 'tab', 'a left tab starts')
@@ -177,7 +182,11 @@ try:
     jar = f'{server.COOKIE}={T}; {sleep.FRAME_COOKIE}=1'
     page = call(f'{base}/', cookie=jar)[1]
     check('<head><script src="/lab/sleep.js"></script><meta' in page, 'a page opened from the frame gets sleep.js first')
+    check('<head><script src="/lab/sleep.js">' in call(f'{base}/', cookie=jar, dest='iframe')[1],
+          'so does a page the browser says is in a frame')
     check('sleep.js' not in call(f'{base}/?t={T}')[1], 'a page opened by itself is served as it is')
+    check('sleep.js' not in call(f'{base}/', cookie=jar, dest='document')[1],
+          'even with the frame cookie, when the browser says it opens the page by itself')
     check('sleep.js' not in call(f'{base}/lab', cookie=jar)[1].split('</nav>')[0], 'the frame itself does not get it')
     status, js, headers = call(f'{base}/lab/sleep.js?t={T}')
     check(status == 200 and 'javascript' in headers.get('Content-Type') and 'labSleep' in js, '/lab/sleep.js is served')
@@ -221,24 +230,34 @@ else:
             time.sleep(1)  # the page's script has looked at the sleep once
             call(f'{base}/lab/sleep?t={T}', data=json.dumps({'seconds': 300, 'kind': 'lock', 'real': 60}).encode(),
                  method='POST')
-            check(wait_for(lambda: 'error:2' in last().get('seen', []), 5), 'the page goes to sleep')
+            check(wait_for(lambda: 'error:0' in last().get('seen', []), 5), 'the page goes to sleep')
             seen = last()['seen']
-            check(seen == ['open', 'visibility:hidden', 'pagehide:true', 'freeze', 'error:2'],
-                  f'it sees hidden, pagehide (persisted), freeze, then its live stream cut (error, CLOSED): {seen}')
+            check(seen == ['open', 'visibility:hidden', 'pagehide:true', 'freeze', 'error:0'],
+                  f'it sees hidden, pagehide (persisted), freeze, then its live stream cut (error, retrying): {seen}')
             check(last()['hidden'] is True, 'document.hidden is true')
             check(wait_for(lambda: lab.sleep.state()['live'] == 0, 5), 'the lab holds no live stream')
             world['v'] = 7
             time.sleep(1.5)
-            check(world['events'] == opened, 'it does not reconnect while asleep (its timers are frozen)')
+            check(world['events'] == opened, "it does not reconnect while asleep (the browser's retry is held)")
             check(last()['v'] == '1', 'and still shows the old state')
             call(f'{base}/lab/wake?t={T}', data=b'{}', method='POST')
             check(wait_for(lambda: last().get('v') == '7', 10), 'on return the page reconnects and shows the current state')
-            woke = last()['seen'][5:]
-            check(woke == ['resume', 'pageshow:true', 'visibility:visible', 'open'],
-                  f'it sees resume, pageshow (persisted), visible, then its new stream opens: {woke}')
+            check(wait_for(lambda: 'visibility:visible' in last()['seen'], 5), 'and comes back')
+            woke = [s for s in last()['seen'][5:] if s != 'open']
+            check(woke == ['resume', 'pageshow:true', 'visibility:visible'] and 'open' in last()['seen'][5:],
+                  f"it sees resume, pageshow (persisted), visible; its stream opens again: {last()['seen'][5:]}")
             check(world['events'] > opened and lab.sleep.state()['live'] == 1, 'a new live stream is open')
             check(last()['clock'] >= 300_000, f"its clock jumped by the 5 minutes slept ({last()['clock'] / 1000:.0f} s)")
             check(last()['hidden'] is False, 'document.hidden is false again')
+
+            time.sleep(1)
+            call(f'{base}/lab/sleep?t={T}', data=json.dumps({'seconds': 2, 'kind': 'tab'}).encode(), method='POST')
+            check(wait_for(lambda: last()['seen'][-1] == 'visibility:hidden', 5), 'in chromium a left tab hides the page')
+            before = last()['ticks']
+            check(wait_for(lambda: last()['seen'][-1] == 'visibility:visible', 10), 'and it comes back by itself')
+            ticks = last()['ticks'] - before
+            check(ticks <= 5, f'a 100 ms timer set before leaving the tab ran at most once a second ({ticks} in 2 s)')
+            check(lab.sleep.state()['live'] == 1, 'a left tab kept the live stream')
     finally:
         browser.terminate()
         try:

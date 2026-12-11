@@ -172,15 +172,18 @@ class Handler(BaseHTTPRequestHandler):
         got = lab_sleep.route(sleep, method, path, body)
         if got is not None:
             return self.send(got.status, got.body, got.type, set_cookie)
+        if 'text/event-stream' in (self.headers.get('Accept') or ''):
+            sleep.wait_awake(self.server.stopped)  # a live stream while the phone is locked: answered at the wake
         try:
             got = self.server.lab.adapter.answer(Request(method, path, query, body))
+            if got is not None and getattr(got, 'type', '').startswith('text/event-stream') and sleep.cuts():
+                sleep.wait_awake(self.server.stopped)
+                got = self.server.lab.adapter.answer(Request(method, path, query, body))  # the state at the wake
         except Exception as e:  # an adapter bug: say it, keep serving
             return self.send(500, f'the adapter failed: {type(e).__name__}: {e}')
         if got is not None:
             if not isinstance(got, Answer):
                 got = Answer.of_json(got)
-            if got.type.startswith('text/event-stream') and sleep.cuts():
-                return self.send(503, 'asleep: the phone is locked, live connections are down', cookie=set_cookie)
             if isinstance(got, lab_sleep.Live):
                 cookie = [('Set-Cookie', f'{COOKIE}={quote(token, safe="")}; Path=/; SameSite=Strict; HttpOnly')]
                 return lab_sleep.stream(self, got, sleep, cookie if set_cookie else ())
@@ -196,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _framed(self, body, kind: str):
         """The page as served: an HTML page opened from the /lab frame gets the sleep's script first."""
-        if kind.startswith('text/html') and lab_sleep.framed(self.headers.get('Cookie')):
+        if kind.startswith('text/html') and lab_sleep.framed(self.headers):
             return lab_sleep.inject(body.encode('utf-8') if isinstance(body, str) else body)
         return body
 

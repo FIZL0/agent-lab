@@ -4,11 +4,11 @@ Two ways to go to the background, as a browser does them:
 - tab  (left the tab): visibilitychange (hidden); timers slowed to at most one a second; animation frames stop;
         live connections stay.
 - lock (locked the phone, or left a Home Screen app, as iOS Safari does): visibilitychange (hidden), pagehide
-        (persisted), freeze; timers and animation frames stop; live connections (EventSource, WebSocket) are cut;
-        fetches wait for the wake.
+        (persisted), freeze; timers and animation frames stop; live connections are cut; fetches wait for the wake.
 Coming back: resume, pageshow (persisted), visibilitychange (visible); the clock (Date.now, performance.now) jumps by
-the time slept; timers that came due fire once; waiting fetches go. A cut EventSource has had its error event
-(readyState CLOSED), so reconnecting is the page's own work, as on a phone.
+the time slept; timers that came due fire once; waiting fetches go. A cut EventSource has had its error event and is
+retrying by itself (readyState CONNECTING): the lab answers its retry at the wake, with the state as it is then. A cut
+WebSocket is closed: reopening it is the page's own work, as on a phone.
 
 The lab server holds the sleep (/lab/sleep); this script looks at it every half second. window.labSleep has
 sleep(kind, seconds), wake() and state() for a browser driven by hand. */
@@ -20,12 +20,12 @@ sleep(kind, seconds), wake() and state() for a browser driven by hand. */
     raf: W.requestAnimationFrame ? W.requestAnimationFrame.bind(W) : null,
     fetch: W.fetch ? W.fetch.bind(W) : null, now: Date.now.bind(Date),
     pnow: W.performance ? W.performance.now.bind(W.performance) : null,
-    ES: W.EventSource, WS: W.WebSocket,
+    WS: W.WebSocket,
     hidden: Object.getOwnPropertyDescriptor(Document.prototype, 'hidden'),
     state: Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState'),
   };
   const L = {asleep: false, kind: '', seconds: 0, since: 0, shift: 0, n: null,
-             timers: new Map(), ids: 0, frames: [], held: [], streams: new Set(), sockets: new Set()};
+             timers: new Map(), ids: 0, frames: [], held: [], sockets: new Set()};
   const frozen = () => L.asleep && L.kind === 'lock';
 
   // the clock: jumps forward by the time slept
@@ -38,9 +38,17 @@ sleep(kind, seconds), wake() and state() for a browser driven by hand. */
     get: () => L.asleep ? 'hidden' : real.state.get.call(D)});
 
   // timers: held while frozen, slowed while in a background tab
-  function arm(t) {
-    const ms = L.asleep && L.kind === 'tab' ? Math.max(t.ms, 1000) : t.ms;
+  function arm(t, ms = t.ms) {
+    if (L.asleep && L.kind === 'tab') ms = Math.max(ms, 1000);
+    t.at = real.now() + ms;
     t.handle = real.setTimeout(() => fire(t), ms);
+  }
+  function slow() {  // a left tab: the timers already set wait at least a second too
+    for (const t of L.timers.values()) {
+      if (t.due) continue;
+      real.clearTimeout(t.handle);
+      arm(t, Math.max(0, t.at - real.now()));
+    }
   }
   function fire(t) {
     if (!L.timers.has(t.id)) return;
@@ -80,17 +88,8 @@ sleep(kind, seconds), wake() and state() for a browser driven by hand. */
     ? new Promise((ok, bad) => L.held.push(() => real.fetch(...a).then(ok, bad)))
     : real.fetch(...a);
 
-  // live connections: kept, to be cut
-  if (real.ES) {
-    const ES = function EventSource(url, opts) {
-      const es = new real.ES(url, opts);
-      L.streams.add(es);
-      return es;
-    };
-    ES.prototype = real.ES.prototype;
-    Object.assign(ES, {CONNECTING: 0, OPEN: 1, CLOSED: 2});
-    W.EventSource = ES;
-  }
+  // live connections: an EventSource is cut by the lab server (its stream ends, the browser retries by itself and
+  // the lab holds the retry until the wake); a WebSocket is closed here, and reopening it is the page's own work
   if (real.WS) {
     const WS = function WebSocket(url, protocols) {
       const ws = protocols === undefined ? new real.WS(url) : new real.WS(url, protocols);
@@ -102,8 +101,6 @@ sleep(kind, seconds), wake() and state() for a browser driven by hand. */
     W.WebSocket = WS;
   }
   function cut() {
-    for (const es of L.streams) if (es.readyState !== 2) { es.close(); es.dispatchEvent(new Event('error')); }
-    L.streams.clear();
     for (const ws of L.sockets) if (ws.readyState < 2) ws.close();
     L.sockets.clear();
   }
@@ -122,7 +119,7 @@ sleep(kind, seconds), wake() and state() for a browser driven by hand. */
       W.dispatchEvent(transition('pagehide', true));
       D.dispatchEvent(new Event('freeze'));
       cut();
-    }
+    } else slow();
   }
 
   function wake() {
