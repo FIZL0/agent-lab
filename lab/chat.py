@@ -8,6 +8,9 @@
   in the box, as the run page's does.
 - Tap: switch on "tap", tap an element on the page, and the chat says it in plain words (`Tapped: "Send" on the Phone
   layout of Needs you`); the agent gets where it is too (a selector path, its text, its box) and the page width.
+- Pick: switch on "Pick", point at the page (the element under the pointer is outlined with its size) and click; the
+  element goes in the chat as a chip ("the Needs you card"), and the agent gets its selector, styles and a crop
+  screenshot (lab/inspect_pick.py).
 - Say: what you write (with the tapped elements) goes to an agent (`claude -p`) working in a lab worktree of the
   project (a git worktree on a lab/* branch); the lab then shows that worktree's page, so the page reloads when the
   agent edits it.
@@ -41,7 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:  # so `python3 lab/chat.py` finds the lab package too
     sys.path.insert(0, str(ROOT))
 
-from lab import chat_style, server  # noqa: E402
+from lab import chat_style, inspect_pick, server  # noqa: E402
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
 AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits']  # the agent; the prompt goes last
@@ -255,6 +258,7 @@ def chat_html(name: str = 'project', token: str = server.TOKEN, style=None) -> s
     page = page.replace('<body><nav>', '<body><div id="lab"><nav>', 1)
     page = page.replace('</main><script>', '</main></div><script>', 1)
     side = CHAT_HTML.read_text(encoding='utf-8').replace('/*CHAT_TOKENS*/', chat_style.tokens(style), 1)
+    side += '<script>' + inspect_pick.script() + '</script>'  # the Pick button (lab/inspect_pick.py)
     return page.replace('</body>', side + '</body>', 1)
 
 
@@ -298,6 +302,8 @@ class ChatAdapter(Adapter):
                 return Answer.of_json({'error': 'not a JSON object'}, 400)
             if path == '/lab/chat/tap':
                 return Answer.of_json({'line': chat.tap(body)})
+            if path == '/lab/chat/pick':
+                return Answer.of_json(inspect_pick.pick(chat, body))
             if path == '/lab/chat/say':
                 chat.say(str(body.get('text', '')))
                 return Answer.of_json({'ok': True})
