@@ -114,6 +114,9 @@ class Handler(BaseHTTPRequestHandler):
 
     server: 'LabServer'
     protocol_version = 'HTTP/1.1'
+    # TCP_NODELAY: an answer's headers and body go out in two writes, and with Nagle the body waited for the
+    # client's delayed ACK, ~40 ms per request on a kept-alive connection (B5)
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args) -> None:  # quiet: the lab's terminal is for its URL
         pass
