@@ -1,5 +1,6 @@
 """F11: `python3 -m lab --adapter PATH [--chat] [--port N] [--bind ADDR]` starts the lab (or the lab chat) for a
 project's adapter and prints the URL to open; the URL serves /lab (or /lab/chat)."""
+import json
 import subprocess
 import sys
 import threading
@@ -77,6 +78,13 @@ try:
         status, page = call(url)
         check(status == 200 and 'id="chat"' in page, 'the printed URL serves the chat page')
         check(call(url.replace('t=sesame', 't=lab'))[0] == 403, 'another token gets 403')
+        status, body = call(url.replace('/lab/chat?', '/lab/chats?'))  # F20: --chat is the chat list
+        try:
+            listed = json.loads(body)
+        except ValueError:
+            listed = None
+        check(status == 200 and isinstance(listed, list) and len(listed) == 1 and listed[0].get('open'),
+              f'with --chat /lab/chats answers the chat list, one chat open: {status} {body[:120]!r}')
 finally:
     stop(proc)
 

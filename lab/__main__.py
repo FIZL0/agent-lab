@@ -3,7 +3,8 @@
     python3 -m lab --adapter PATH [--chat] [--port N] [--bind ADDR] [--token T] [--agent CMD]
 
 PATH is the project's adapter.py, or the folder holding it. Without --chat it prints the lab's /lab URL (default port
-8790); with --chat the lab chat's /lab/chat URL (default port 8791). --port 0 picks a free port. Ctrl-C stops it.
+8790); with --chat the lab chat's /lab/chat URL (default port 8791), with its chat list (several chats, lab/chats.py).
+--port 0 picks a free port. Ctrl-C stops it.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from urllib.parse import quote
 
 from lab import chat as lab_chat
 from lab import server
-from lab import variations as lab_variations
+from lab import chats as lab_chats
 from lab.adapter import load
 
 PORTS = {False: 8790, True: 8791}  # the default port of the lab, and of the lab chat
@@ -31,7 +32,7 @@ def open_url(bind: str, port: int, path: str, token: str) -> str:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog='python3 -m lab', description=__doc__.splitlines()[0])
     ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
-    ap.add_argument('--chat', action='store_true', help='start the lab chat: the lab with a chat pane beside the page')
+    ap.add_argument('--chat', action='store_true', help='start the lab chat: the lab with a chat pane and a chat list')
     ap.add_argument('--port', type=int, help='the port (default 8790, or 8791 with --chat; 0 picks a free one)')
     ap.add_argument('--bind', default='127.0.0.1', help='the address to listen on (default 127.0.0.1)')
     ap.add_argument('--token', default=server.TOKEN, help='the token the URL carries (default lab)')
@@ -46,8 +47,8 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         if a.chat:
-            srv, _, _ = lab_variations.serve(adapter, port, a.bind, a.token,  # the chat, with its variations
-                                             lab_chat.Chat(adapter, agent=shlex.split(a.agent)))
+            srv, _ = lab_chats.serve(adapter, port, a.bind, a.token,  # the chat list: several chats
+                                     lab_chats.Chats(adapter, agent=shlex.split(a.agent)))
         else:
             srv = server.serve(adapter, port, a.bind, a.token)
     except OSError as e:  # the port is taken, or the address is not this machine's
