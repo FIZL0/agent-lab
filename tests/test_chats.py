@@ -13,20 +13,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tests'))
 
 from lab import chats as CS  # noqa: E402
 from lab import server  # noqa: E402
 from lab.adapter import Adapter  # noqa: E402
+from test_shots import Pipe, browser  # noqa: E402
 
 HELLO = ROOT / 'examples' / 'hello'
 T = server.TOKEN
 FAILED = []
 
 
-def check(ok, what):
+def check(ok, what, detail=None):
     print(('ok   ' if ok else 'FAIL ') + what)
     if not ok:
         FAILED.append(what)
+        if detail is not None:
+            print(f'     {detail}')
+
+
+# What the lab chat page shows: the chat rows, which one is marked open, the frame's page source and the chat lines.
+SEEN_JS = """JSON.stringify((function () {
+  var rows = [].slice.call(document.querySelectorAll('#chatrows button')), d = document.getElementById('f').contentDocument;
+  return {rows: rows.length, open: rows.findIndex(function (b) { return b.classList.contains('on'); }),
+          frame: d ? new XMLSerializer().serializeToString(d) : '',  /* the fake agent's comment is after </html> */
+          lines: document.getElementById('lines').innerText};
+})())"""
+ROW_JS = "document.querySelectorAll('#chatrows button')[%d].click()"
+# Logs each POST the page sends and how it ended: now and then the browser fails one with "Failed to fetch" (a
+# kept-alive connection closed under it), which the list sends again; the log says so when a check fails.
+LOG_POSTS_JS = """window.labPosts = []; (function (sent) { post = function (u, b) {
+  labPosts.push(u + ' ' + JSON.stringify(b));
+  return sent(u, b).then(function (r) { labPosts.push(r.status); return r; },
+                         function (e) { labPosts.push('failed: ' + e); throw e; }); }; })(post)"""
 
 
 def call(url, body=None):
@@ -139,6 +159,58 @@ try:
               call(f'{base}/lab/chat/keep{q}', {})[0] == 200 and
               'make it red' in git('log', '-1', '--format=%s', cwd=one.worktree),
               "Keep it keeps the open chat's change on its own branch")
+
+        # --- in a headless browser: clicking a chat row and + Chat switches the page in the frame and the lines
+        exe = browser()
+        if not exe:
+            print('no headless chromium here: the click check in the browser is skipped')
+        else:
+            with tempfile.TemporaryDirectory(prefix='lab-chats-profile-', ignore_cleanup_errors=True) as profile:
+                pipe = Pipe(exe, profile)
+                try:
+                    pipe.open(1280)
+                    pipe.call('Page.navigate', url=f'{base}/lab/chat{q}')
+                    pipe.wait_event('Page.loadEventFired')
+
+                    def seen():
+                        got = pipe.call('Runtime.evaluate', returnByValue=True, expression=SEEN_JS)['result']
+                        return json.loads(got.get('value') or '{}')
+
+                    def click(js):
+                        pipe.call('Runtime.evaluate', expression=js)
+
+                    def shows(rows, frame_has, frame_lacks, lines_has, lines_lacks):
+                        def ok():
+                            s = seen()
+                            return (s.get('rows') == rows and all(w in s.get('frame', '') for w in frame_has) and
+                                    not any(w in s.get('frame', '') for w in frame_lacks) and
+                                    all(w in s.get('lines', '') for w in lines_has) and
+                                    not any(w in s.get('lines', '') for w in lines_lacks))
+                        return until(ok, 15)
+
+                    check(shows(3, ['make it red'], ['make it blue'], ['make it red'], ['make it blue']),
+                          'browser: three chats listed, the open one\'s page and lines shown', seen())
+                    click(LOG_POSTS_JS)
+
+                    def posts():
+                        return pipe.call('Runtime.evaluate', returnByValue=True,
+                                         expression='JSON.stringify(window.labPosts)')['result'].get('value')
+
+                    click(ROW_JS % 1)
+                    check(shows(3, ['make it blue'], ['make it red'], ['make it blue'], ['make it red']),
+                          'browser: clicking the second chat shows its page and its lines', (seen(), posts()))
+                    click("document.getElementById('chatnew').click()")
+                    check(shows(4, ['Hello'], ['make it red', 'make it blue'], [], ['make it red', 'make it blue']),
+                          'browser: + Chat adds a chat and shows the project page with no lines', (seen(), posts()))
+                    check(seen().get('open') == 3, 'browser: the new chat is the one marked open', seen())
+                    click(ROW_JS % 0)
+                    check(shows(4, ['make it red'], ['make it blue'], ['make it red'], ['make it blue']),
+                          'browser: clicking the first chat brings its page and lines back', (seen(), posts()))
+                    failed = sum('failed' in str(x) for x in json.loads(posts() or '[]'))
+                    print(f'note: {failed} POST(s) failed in the browser and were sent again' if failed else
+                          'note: no POST failed in the browser')
+                finally:
+                    pipe.close()
     finally:
         srv.stop()
 finally:

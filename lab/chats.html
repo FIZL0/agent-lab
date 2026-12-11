@@ -18,7 +18,7 @@ function chatRows(l){const rows=document.getElementById('chatrows');
   b.classList.toggle('on',c.open);if(c.open)b.setAttribute('aria-current','true');
   const s=document.createElement('span');s.textContent=c.name;b.appendChild(s);
   if(c.busy){const d=document.createElement('i');d.className='busy';d.title='The agent is at work';b.appendChild(d);}
-  b.onclick=()=>chatSwitch(post('/lab/chats/open',{id:c.id}));return b;}));
+  b.onclick=()=>chatSwitch(chatPost('/lab/chats/open',{id:c.id}));return b;}));
  const o=l.find(c=>c.open);if(o&&o.id!==openChat){const was=openChat;openChat=o.id;if(was)chatShown();}}
 function chatShown(){seenLines=-1;document.getElementById('lines').replaceChildren();
  try{fr.contentWindow.location.reload();}catch(e){}}
@@ -26,8 +26,11 @@ function chatShown(){seenLines=-1;document.getElementById('lines').replaceChildr
 const chatFetch=window.fetch.bind(window);
 window.fetch=async function(u,...o){if(!String(u).startsWith('/lab/chat/lines'))return chatFetch(u,...o);
  for(let i=0;;i++){const asked=openChat,r=await chatFetch(u,...o);if(asked===openChat||i>=3)return r;}};
+/* the browser does not send a POST again when its kept-alive connection was closed under it ("Failed to fetch"):
+   the list does, a few times, so a click is never lost */
+async function chatPost(u,b){for(let i=0;;i++){try{return await post(u,b);}catch(e){if(i>=3)throw e;}}}
 async function chatSwitch(p){try{await p;}catch(e){}chatList();}
-document.getElementById('chatnew').onclick=()=>chatSwitch(post('/lab/chats/new',{}));
+document.getElementById('chatnew').onclick=()=>chatSwitch(chatPost('/lab/chats/new',{}));
 let chatTimer=0;async function chatList(){clearTimeout(chatTimer);
  try{chatRows(await (await fetch('/lab/chats')).json());}catch(e){}chatTimer=setTimeout(chatList,1500);}
 chatList();
