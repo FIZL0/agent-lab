@@ -3,18 +3,27 @@
 The page comes from an agent-runner checkout: `AGENT_RUNNER_CHECKOUT` in the environment, else ~/repos/agent-runner (`AGENT_RUNNER` is taken: agent-runner
 sets it to 1 in its sessions). Only
 its page files are read (agent_runner/web_page.html and agent_runner/page/*), joined the way agent-runner's own
-server joins them. No run, no project state: the page is shown on busy.json (moved from agent-runner's
-tests/fixtures/lab/busy.json), and every request it sends is answered here: /snapshot, /events and /goals below, the
-rest (/settings, /tools, /feed/NAME, /task/ID ...) in answers.py, from busy.json and answers.json.
+server joins them. No run, no project state: the page is shown on example projects made from busy.json (moved from
+agent-runner's tests/fixtures/lab/busy.json), and every request it sends is answered here: /snapshot, /events, /goals
+and each chat's /feed, /history, /live and terminal below, from the example world; the rest (/settings, /tools,
+/task/ID ...) in answers.py, from busy.json and answers.json.
+
+The example world (world.py): / is Runner Home's page, whose All projects lists three example projects (busy, quiet,
+off: no run up), each at /p/KEY/. Their chats show each chat variation; a chat's terminal is ttyd's own page with
+agent-runner's frame script (session_page.py), whose socket is answered in the page with the chat's screen
+(lab_socket.js, screen.py). Open one with /p/busy/?t=lab#c2.
 
     python3 adapters/agent_runner/make_example.py [PATH]   write busy.json again from agent-runner's demo project
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import html
 import importlib.util
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -25,6 +34,43 @@ from lab.adapter import Adapter, Answer, Request
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE / 'busy.json'
 MAKE = HERE / 'make_example.py'
+SESSION_PAGE = HERE / 'session_page.py'
+NAME_MARK = '__LAB_CHAT_NAME__'  # session_page.py's stand-in for the chat's name
+
+
+def load_world():
+    """world.py, loaded by its path: this folder is no package, and its module names are common ones."""
+    spec = importlib.util.spec_from_file_location('agent_runner_lab_world', HERE / 'world.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def prefs_of(prefs: dict) -> dict:
+    """ttyd's settings as its page takes them: 'true'/'false' as such, numbers as numbers."""
+    def one(v):
+        if v in ('true', 'false'):
+            return v == 'true'
+        try:
+            return float(v) if '.' in v else int(v)
+        except (TypeError, ValueError):
+            return v
+    return {k: one(v) for k, v in prefs.items()}
+
+
+def example_page(kind: str, ident: str) -> str:
+    """A concept's page or a pick sheet, as an example: a plain page with three options, nothing behind it."""
+    title = {'concept': f'Concept {ident}: three ways to lay out the greeting card page',
+             'sheet': f'Pick sheet for {ident}: the release page'}[kind]
+    items = ({'concept': ['A: one big card, the greeting under it (recommended)', 'B: a grid of small cards',
+                          'C: a card that turns over'],
+              'sheet': ['Sections: news first, then fixes (recommended)', 'Contributors: shown (recommended)',
+                        'Dates: 11 Dec 2026 (recommended)']})[kind]
+    lis = ''.join(f'<li>{html.escape(x)}</li>' for x in items)
+    return (f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            f'<title>{html.escape(title)}</title><body style="font-family:system-ui;margin:16px;line-height:1.5">'
+            f'<h1 style="font-size:20px">{html.escape(title)}</h1><ul>{lis}</ul>'
+            f'<p style="color:#666">An example page of the lab: nothing is sent from here.</p></body>')
 
 
 def _answers():
@@ -55,6 +101,8 @@ class AgentRunnerAdapter(Adapter):
         super().__init__(page_dir=self.checkout / 'agent_runner' / 'page', example=example)
         self._themes = None
         self.boot = secrets.token_hex(4)  # the run page reloads when this changes, as after a restart
+        self._world = None
+        self._session, self._session_why = None, ''
 
     @property
     def frame(self) -> Path:
@@ -94,33 +142,102 @@ class AgentRunnerAdapter(Adapter):
                 self._themes = ''
         return self._themes
 
-    def page_html(self) -> str:
+    def page_html(self, home: bool = False) -> str:
+        """The run page; `home`: Runner Home's own page (its All projects view), as Home serves it at its root."""
         text = self.page_text()
         page = text.replace('/*PAGE_PRINT*/', self.page_print(text), 1)
-        return page.replace('/*UI_THEMES*/', self.themes_css(), 1)
+        page = page.replace('/*UI_THEMES*/', self.themes_css(), 1)
+        return page.replace('/*HOME_PAGE*/false', 'true', 1) if home else page
 
-    def snapshot(self) -> dict:
-        """The example run, stamped with this page's print and boot, as a run's /snapshot is."""
-        s = self.example() or {}
+    @property
+    def world(self):
+        """The example projects and their chats (world.py), made from the busy example run."""
+        if self._world is None:
+            self._world = load_world().World(self.example() or {})
+        return self._world
+
+    def snapshot(self, key: str = 'busy') -> dict:
+        """Example project `key`'s run (the busy one by default), stamped with this page's print and boot, as a run's
+        /snapshot is."""
+        s = self.world.snapshot(key)
         s.update(page=self.page_print(), boot=self.boot, restart_needed='')
         return s
 
+    def session_page(self) -> dict | None:
+        """ttyd's page with the frame script in it and the settings ttyd sends ({"page", "prefs"}), made once in a
+        process of its own (session_page.py); None when it cannot be made here (no ttyd, no checkout)."""
+        if self._session is None:
+            try:
+                got = subprocess.run([sys.executable, '-I', str(SESSION_PAGE), '--checkout', str(self.checkout)],
+                                     capture_output=True, text=True, timeout=60)
+                self._session = json.loads(got.stdout) if got.returncode == 0 else {}
+                self._session_why = '' if self._session else (got.stderr.strip().splitlines() or ['it failed'])[-1]
+            except (OSError, subprocess.SubprocessError, ValueError) as e:
+                self._session, self._session_why = {}, str(e)
+        return self._session or None
+
+    def chat_page(self, key: str, name: str) -> str | None:
+        """Chat `name`'s terminal page: ttyd's page, the frame script, and a socket answered by the page itself with
+        each example chat's screen (lab_socket.js)."""
+        made = self.session_page()
+        if not made:
+            return None
+        sock = (HERE / 'lab_socket.js').read_text(encoding='utf-8')
+        sock = sock.replace('/*LAB_SCREENS*/{}', json.dumps(self.world.screens(key)), 1)
+        sock = sock.replace('/*LAB_PREFS*/{}', json.dumps(prefs_of(made['prefs'])), 1)
+        page = made['page'].replace(NAME_MARK, name)
+        at = page.find('<head>')
+        at = at + len('<head>') if at >= 0 else 0
+        return page[:at] + sock + page[at:]  # ahead of the frame script, which takes the socket it finds
+
     def answer(self, request: Request) -> Answer | None:
         method, path = request.method.upper(), request.path
+        key, rest = 'busy', path
+        if m := re.fullmatch(r'/p/([^/]+)(/.*)', path):  # an example project, under All projects as under Home
+            key, rest = m[1], m[2]
+            if key not in self.world.keys():
+                return Answer.of_json({'ok': False, 'out': f'No example project {key}'}, 404)
         if method == 'GET':
-            if path == '/':
+            if path == '/':  # Runner Home's page: All projects lists the example projects, each opens at /p/KEY/
+                return Answer.of_text(self.page_html(home=True), type='text/html; charset=utf-8')
+            if path == '/projects':
+                return Answer.of_json(self.world.projects())
+            if path.startswith('/p/') and rest == '/':  # a project's run page, as Home serves it
                 return Answer.of_text(self.page_html(), type='text/html; charset=utf-8')
-            if path == '/snapshot':
-                return Answer.of_json(self.snapshot())
-            if path == '/events':  # one snapshot, then the browser asks again (retry), as a stream that went quiet
-                body = 'retry: 2000\ndata: ' + json.dumps(self.snapshot()) + '\n\n'
+            if rest == '/snapshot':
+                return Answer.of_json(self.snapshot(key))
+            if rest == '/events':  # one snapshot, then the browser asks again (retry), as a stream that went quiet
+                body = 'retry: 2000\ndata: ' + json.dumps(self.snapshot(key)) + '\n\n'
                 return Answer.of_text(body, type='text/event-stream; charset=utf-8')
-            if path == '/goals':  # no run state here: the example's goals (none) instead of the run's
+            if rest == '/goals':  # no run state here: the example's goals (none) instead of the run's
                 return Answer.of_json({'ok': True, 'code': 0, 'out': '', 'argv': [],
                                        'goals': (self.example() or {}).get('goals', [])})
-            got = _answers().answer(self.example() or {}, request)  # /settings, /feed/NAME, /task/ID and the rest
+            if m := re.fullmatch(r'/(feed|live|history|terminal)/([A-Za-z0-9_-]+)', rest):
+                what, name = m[1], m[2]
+                if what == 'terminal':
+                    got = self.world.terminal(key, name, 'lab')
+                    if got.get('ok') and not self.session_page():  # no terminal page here: why, as a run without ttyd
+                        got = {'ok': False, 'mode': 'install', 'cmd': '', 'link': '', 'live': True,
+                               'out': f'The lab cannot draw the terminal here: {self._session_why}'}
+                    return Answer.of_json(got)
+                return Answer.of_json(getattr(self.world, what)(key, name))
+            if m := re.fullmatch(r'/t/[^/]+/([A-Za-z0-9_-]+)/(token)?', rest):
+                if m[2]:
+                    return Answer.of_json({'token': ''})
+                page = self.chat_page(key, m[1])
+                return Answer.of_text(page, type='text/html; charset=utf-8') if page else None
+            if m := re.fullmatch(r'/(concept|sheet)/([A-Za-z0-9_-]+)', rest):
+                return Answer.of_text(example_page(m[1], m[2]), type='text/html; charset=utf-8')
+            got = _answers().answer(self.example() or {}, dataclasses.replace(request, path=rest))  # /settings, /task/ID ...
             if got is not None:
                 return got
+        if method == 'POST' and rest == '/act':  # runs nothing; a start or resume is held, so the page keeps its look
+            try:
+                name = (request.json() or {}).get('name')
+            except ValueError:
+                name = None
+            if name in load_world().HELD:
+                return Answer.of_json({'ok': False, 'hold': True, 'out': 'The lab runs nothing: it stays as it is.'})
         return super().answer(request)
 
     def make_example(self, out: Path = EXAMPLE) -> Path:
