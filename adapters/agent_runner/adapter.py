@@ -30,12 +30,14 @@ import sys
 from pathlib import Path
 
 from lab.adapter import Adapter, Answer, Request
+from lab.sleep import Live
 
 HERE = Path(__file__).resolve().parent
 EXAMPLE = HERE / 'busy.json'
 MAKE = HERE / 'make_example.py'
 SESSION_PAGE = HERE / 'session_page.py'
 NAME_MARK = '__LAB_CHAT_NAME__'  # session_page.py's stand-in for the chat's name
+LIVE_EVERY = 1.0  # s between looks at the snapshot on /events (each look hashes the page files for its print)
 
 
 def load_world():
@@ -206,9 +208,8 @@ class AgentRunnerAdapter(Adapter):
                 return Answer.of_text(self.page_html(), type='text/html; charset=utf-8')
             if rest == '/snapshot':
                 return Answer.of_json(self.snapshot(key))
-            if rest == '/events':  # one snapshot, then the browser asks again (retry), as a stream that went quiet
-                body = 'retry: 2000\ndata: ' + json.dumps(self.snapshot(key)) + '\n\n'
-                return Answer.of_text(body, type='text/event-stream; charset=utf-8')
+            if rest == '/events':  # a held live stream, as a run's: the snapshot, again when it changes; a lock cuts it
+                return Live(lambda: self.snapshot(key), every=LIVE_EVERY)
             if rest == '/goals':  # no run state here: the example's goals (none) instead of the run's
                 return Answer.of_json({'ok': True, 'code': 0, 'out': '', 'argv': [],
                                        'goals': (self.example() or {}).get('goals', [])})

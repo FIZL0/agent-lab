@@ -1,5 +1,6 @@
 """F8: agent-runner's adapter. Serves agent-runner's run page over HTTP through the adapter's answers, on the busy
 example run; remakes the example from agent-runner's demo project. Skips with a print when no checkout is here."""
+import http.client
 import json
 import os
 import sys
@@ -14,7 +15,9 @@ from urllib.parse import parse_qs, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from lab import server  # noqa: E402
 from lab.adapter import Request, load  # noqa: E402
+from lab.sleep import Live  # noqa: E402
 
 FAILED = []
 
@@ -105,8 +108,14 @@ try:
     check(snap['page'] == print_ and snap['boot'] == adapter.boot and snap['restart_needed'] == '',
           '/snapshot is stamped with the page print and boot, so the page does not ask for a restart')
 
-    status, ctype, text = get('/events?t=lab')
-    check(status == 200 and ctype.startswith('text/event-stream') and 'data: {' in text, '/events sends the snapshot')
+    live = adapter.answer(Request('GET', '/events', {}, b''))
+    check(isinstance(live, Live) and live.type.startswith('text/event-stream'), '/events is a live stream the lab holds')
+    text = live.text()
+    check(text.startswith('data: {') and json.loads(text[6:])['page'] == print_ and 'retry:' not in text,
+          'its event is the stamped snapshot, with no retry of its own')
+    quiet = adapter.answer(Request('GET', '/p/quiet/events', {}, b''))
+    check(isinstance(quiet, Live) and json.loads(quiet.text()[6:]) == json.loads(get('/p/quiet/snapshot?t=lab')[2]),
+          'a project\'s /events streams that project\'s snapshot')
     status, _, text = get('/goals?t=lab')
     check(status == 200 and json.loads(text) == {'ok': True, 'code': 0, 'out': '', 'argv': [], 'goals': []},
           '/goals gives the example\'s goals (none)')
@@ -119,6 +128,36 @@ try:
 finally:
     srv.shutdown()
     srv.server_close()
+
+# in the lab: /events is held open, and a fake phone lock cuts it on the server, as a run's real /events is cut
+lab_srv = server.serve(adapter, port=0)
+try:
+    conn = http.client.HTTPConnection('127.0.0.1', lab_srv.server_address[1], timeout=20)
+    conn.request('GET', f'/events?t={server.TOKEN}', headers={'Accept': 'text/event-stream'})
+    resp = conn.getresponse()
+    first = resp.readline()
+    check(resp.status == 200 and first.startswith(b'data: {') and json.loads(first[6:])['boot'] == adapter.boot,
+          'the lab holds /events open and sends the snapshot')
+    ended = threading.Event()
+
+    def read_to_end():
+        try:
+            while resp.readline():
+                pass
+        except OSError:
+            pass
+        ended.set()
+
+    threading.Thread(target=read_to_end, daemon=True).start()
+    check(not ended.wait(1.5), 'the stream stays open while the page is awake')
+    lab_srv.lab.sleep.start(300, 'lock', real=30)
+    check(ended.wait(10), 'a fake phone lock cuts /events on the server')
+    lab_srv.lab.sleep.wake()
+    conn.close()
+finally:
+    lab_srv.stopped.set()
+    lab_srv.shutdown()
+    lab_srv.server_close()
 
 # the make-example step, from the checkout's demo project
 if (checkout / 'agent_runner' / 'demo.py').is_file():
