@@ -11,7 +11,6 @@ tests/fixtures/lab/busy.json), and every request it sends is answered here.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import secrets
@@ -39,6 +38,7 @@ class AgentRunnerAdapter(Adapter):
     def __init__(self, checkout=None, example=EXAMPLE):
         self.checkout = Path(checkout) if checkout else checkout_path()
         super().__init__(page_dir=self.checkout / 'agent_runner' / 'page', example=example)
+        self._themes = None
         self.boot = secrets.token_hex(4)  # the run page reloads when this changes, as after a restart
 
     @property
@@ -68,20 +68,21 @@ class AgentRunnerAdapter(Adapter):
     def themes_css(self) -> str:
         """The UI themes the page's settings offer (agent-runner's theme.py, read from the checkout), or '' as a
         run serves it when they cannot be read."""
-        path = self.checkout / 'agent_runner' / 'theme.py'
-        try:
-            spec = importlib.util.spec_from_file_location('lab_agent_runner_theme', path)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            return mod.page_css()
-        except Exception:  # noqa: BLE001 - no theme.py, or an unreadable colours file: the page keeps its own look
-            return ''
+        if self._themes is None:  # read once, in a process of its own, as it runs agent-runner's code
+            code = ('import sys; sys.path.insert(0, sys.argv[1]); from agent_runner import theme; '
+                    "print(theme.page_css(), end='')")
+            try:
+                got = subprocess.run([sys.executable, '-I', '-c', code, str(self.checkout)], capture_output=True,
+                                     text=True, timeout=30)
+                self._themes = got.stdout if got.returncode == 0 else ''
+            except (OSError, subprocess.SubprocessError):  # the page keeps its own look
+                self._themes = ''
+        return self._themes
 
     def page_html(self) -> str:
         text = self.page_text()
         page = text.replace('/*PAGE_PRINT*/', self.page_print(text), 1)
-        page = page.replace('/*UI_THEMES*/', self.themes_css(), 1)
-        return page.replace('<title>agent-runner</title>', '<title>lab · runner</title>', 1)
+        return page.replace('/*UI_THEMES*/', self.themes_css(), 1)
 
     def snapshot(self) -> dict:
         """The example run, stamped with this page's print and boot, as a run's /snapshot is."""
@@ -102,8 +103,6 @@ class AgentRunnerAdapter(Adapter):
             if path == '/goals':  # no run state here: the example's goals (none) instead of the run's
                 return Answer.of_json({'ok': True, 'code': 0, 'out': '', 'argv': [],
                                        'goals': (self.example() or {}).get('goals', [])})
-        if method == 'POST' and path == '/act':
-            return Answer.of_json({'ok': False, 'code': 1, 'out': 'the lab shows the page only: no action is run'})
         return super().answer(request)
 
     def make_example(self, out: Path = EXAMPLE) -> Path:

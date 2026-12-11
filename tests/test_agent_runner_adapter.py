@@ -94,8 +94,8 @@ try:
     check(status == 200 and ctype.startswith('text/html'), 'GET / serves the run page as HTML')
     check('/*PAGE_PARTS:' not in page and '/*PAGE_PRINT*/' not in page and '/*UI_THEMES*/' not in page,
           'the page has its parts and print in, as a run serves it')
-    first = sorted((checkout / 'agent_runner' / 'page').glob('*.js'))[-1].read_text(encoding='utf-8')
-    check(first.strip()[:200] in page, 'the page holds the checkout\'s own page files')
+    last = sorted((checkout / 'agent_runner' / 'page').glob('*.js'))[-1].read_text(encoding='utf-8')
+    check(last.strip()[:200] in page, 'the page holds the checkout\'s own page files')
     print_ = adapter.page_print()
     check(f"PAGE_PRINT='{print_}'" in page, 'the page carries its print')
 
@@ -110,8 +110,10 @@ try:
     status, _, text = get('/goals?t=lab')
     check(status == 200 and json.loads(text) == {'ok': True, 'code': 0, 'out': '', 'argv': [], 'goals': []},
           '/goals gives the example\'s goals (none)')
-    status, _, text = get('/act?t=lab', data=b'{"name": "drop", "args": {"tid": "F1"}}')
-    check(status == 200 and json.loads(text)['ok'] is False, 'POST /act runs nothing')
+    status, _, _ = get('/act?t=lab', data=b'{"name": "drop", "args": {"tid": "F1"}}')
+    check(status == 404, 'POST /act runs nothing: no answer')
+    check(':root[data-ui=' in adapter.themes_css() and adapter.themes_css() in page,
+          'the UI themes are read from the checkout and put in the page')
     status, _, _ = get('/settings?t=lab')
     check(status == 404, 'a request the adapter has no answer for is not answered')
 finally:
