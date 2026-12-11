@@ -1,4 +1,4 @@
-# The move: agent-runner's lab into runner-lab
+# The move: agent-runner's lab into agent-lab
 
 Source (in agent-runner): `tools/lab.py` (F704a), `tools/lab_chat.py` (F704b), `agent_runner/web_lab.py` (F709), and
 tests `test_lab.py`, `test_lab_chat.py`, `test_lab_proxy.py`, `test_lab_shots.py`, `test_web_lab.py`, plus the fixture
@@ -10,7 +10,7 @@ Short answer:
 - The move is: core talks to an **adapter** (page files, snapshot, fake answers); agent-runner's adapter wraps `web`.
 - `web_lab.py` (the run page's proxy to the lab) is agent-runner-only and stays in agent-runner.
 
-Legend: **core** = runner-lab core; **adapter** = agent-runner's adapter (in runner-lab's `adapters/agent-runner/`, per AGENTS.md's layout);
+Legend: **core** = agent-lab core; **adapter** = agent-runner's adapter (in agent-lab's `adapters/agent-runner/`, per AGENTS.md's layout);
 **stays** = remains in agent-runner.
 
 ## tools/lab.py
@@ -89,7 +89,7 @@ All of it **stays in agent-runner**: it is the run page's own proxy, so a phone 
 | `test_lab_chat.py` | core, with the agent-runner adapter | tap, say with a fake agent, reload, Keep it, patch, task filed. Needs a git repo and a fake `plan` |
 | `test_lab_shots.py` | core, with the agent-runner adapter | screenshots at 3 widths via `agent_runner.shot`: needs a shot tool from the adapter |
 | (small helpers `get`, `post`, `check`, `main` inside these tests) | go with their test file | |
-| `test_lab_proxy.py` | stays | tests `web_lab` through `W.serve`, but starts the real lab (`tools/lab_chat.py`) and imports `tools/lab.py` for `lab.TOKEN`: after the move it must follow `SCRIPT` to runner-lab and take the token from there |
+| `test_lab_proxy.py` | stays | tests `web_lab` through `W.serve`, but starts the real lab (`tools/lab_chat.py`) and imports `tools/lab.py` for `lab.TOKEN`: after the move it must follow `SCRIPT` to agent-lab and take the token from there |
 | `test_web_lab.py` | stays | tests `web_lab.target` only |
 | `tests/fixtures/lab/busy.json` | adapter | agent-runner's snapshot shape |
 
@@ -97,5 +97,5 @@ All of it **stays in agent-runner**: it is the run page's own proxy, so a phone 
 
 - `lab.py` patches `W.Handler.do_GET` on the class, which is global to the process. The adapter should give a
   handler hook instead, so two labs in a process do not clash.
-- After the move, agent-runner has to either call runner-lab (`SCRIPT` in `web_lab`) or keep a thin launcher.
+- After the move, agent-runner has to either call agent-lab (`SCRIPT` in `web_lab`) or keep a thin launcher.
 - `Chat.prompt` and `Chat.keep` are the places where agent-runner words live in the core: make them adapter methods.

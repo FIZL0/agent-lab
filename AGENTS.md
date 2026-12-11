@@ -1,4 +1,4 @@
-# runner-lab: rules for agents
+# agent-lab: rules for agents
 
 Python 3, standard library only (no dependencies), like agent-runner. Browser parts are plain HTML/CSS/JS.
 
@@ -16,6 +16,6 @@ Tasks: this repo is worked by agent-runner. Use the agent-runner skill (or run `
 - Layout: `lab/` the project-neutral core, `adapters/<project>/` one per project, `examples/hello/` a tiny example
   project, `tests/test_*.py`, `docs/`.
 - Source being moved: agent-runner's `tools/lab.py`, `tools/lab_chat.py`, `agent_runner/web_lab.py` and their tests in
-  /home/rycs/repos/agent-runner. Read it there; never change agent-runner from a runner-lab task.
+  /home/rycs/repos/agent-runner. Read it there; never change agent-runner from an agent-lab task.
 - Tests that need agent-runner or a headless browser skip with a print when it is missing, so the gate passes without them.
 - Don't touch: runner.toml, `.runner/`, the plan (it lives in its own repo).

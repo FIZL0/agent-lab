@@ -1,4 +1,4 @@
-# runner-lab
+# agent-lab
 
 The lab: open a project's web page on fake example data, at phone / tablet / wide widths, with live reload when
 its page files change, and a chat beside it whose agent sees the page and changes it live.
