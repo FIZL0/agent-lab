@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:  # so `python3 lab/server.py` finds the lab packag
     sys.path.insert(0, str(ROOT))
 
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
+from lab import sleep as lab_sleep  # noqa: E402
 
 TOKEN = 'lab'
 WIDTHS = {'phone': 390, 'tablet': 820, 'wide': 1280}
@@ -57,6 +58,7 @@ class Lab:
         self.token = token
         self.print = ''
         self.lock = threading.Lock()
+        self.sleep = lab_sleep.Sleep()
         self.fresh()
 
     def fresh(self) -> bool:
@@ -100,7 +102,10 @@ def _html(text: str) -> str:
 
 def frame_html(name: str = 'project', token: str = TOKEN) -> str:
     buttons = ''.join(f'<button data-w="{k}">{k} {v}</button>' for k, v in WIDTHS.items())
+    buttons += lab_sleep.FRAME_BUTTONS
     return (FRAME.replace('__BUTTONS__', buttons).replace('__TOKEN__', quote(token, safe=''))
+            .replace('</script></body>', lab_sleep.FRAME_JS + '</script></body>')
+            .replace('</style>', lab_sleep.FRAME_CSS + '</style>')
             .replace('__NAME__', _html(name)).replace('__WIDTHS__', json.dumps(WIDTHS)))
 
 
@@ -113,7 +118,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args) -> None:  # quiet: the lab's terminal is for its URL
         pass
 
-    def send(self, status: int, body, type: str = 'text/plain; charset=utf-8', cookie: bool = False) -> None:
+    def send(self, status: int, body, type: str = 'text/plain; charset=utf-8', cookie: bool = False,
+             extra=()) -> None:
         if isinstance(body, str):
             body = body.encode('utf-8')
         self.send_response(status)
@@ -122,6 +128,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         if cookie:
             self.send_header('Set-Cookie', f'{COOKIE}={quote(self.server.lab.token, safe="")}; Path=/; SameSite=Strict; HttpOnly')
+        for k, v in extra:
+            self.send_header(k, v)
         self.end_headers()
         if self.command != 'HEAD':
             self.wfile.write(body)
@@ -155,10 +163,15 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(url.path) or '/'
         if self.command in ('GET', 'HEAD'):
             if path == '/lab':
-                return self.send(200, frame_html(self.server.lab.adapter.name, token), 'text/html; charset=utf-8', set_cookie)
+                return self.send(200, frame_html(self.server.lab.adapter.name, token), 'text/html; charset=utf-8', set_cookie,
+                                 [('Set-Cookie', lab_sleep.frame_cookie())])
             if path == '/lab/print':
                 return self.send(200, self.server.lab.print, cookie=set_cookie)
         method = 'GET' if self.command == 'HEAD' else self.command
+        sleep = self.server.lab.sleep
+        got = lab_sleep.route(sleep, method, path, body)
+        if got is not None:
+            return self.send(got.status, got.body, got.type, set_cookie)
         try:
             got = self.server.lab.adapter.answer(Request(method, path, query, body))
         except Exception as e:  # an adapter bug: say it, keep serving
@@ -166,15 +179,26 @@ class Handler(BaseHTTPRequestHandler):
         if got is not None:
             if not isinstance(got, Answer):
                 got = Answer.of_json(got)
-            return self.send(got.status, got.body, got.type, set_cookie)
+            if got.type.startswith('text/event-stream') and sleep.cuts():
+                return self.send(503, 'asleep: the phone is locked, live connections are down', cookie=set_cookie)
+            if isinstance(got, lab_sleep.Live):
+                cookie = [('Set-Cookie', f'{COOKIE}={quote(token, safe="")}; Path=/; SameSite=Strict; HttpOnly')]
+                return lab_sleep.stream(self, got, sleep, cookie if set_cookie else ())
+            return self.send(got.status, self._framed(got.body, got.type), got.type, set_cookie)
         if method == 'GET':
             file = self._page_file(path)
             if file is not None:
                 kind = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
                 if kind.startswith('text/') or kind in ('application/javascript', 'application/json'):
                     kind += '; charset=utf-8'
-                return self.send(200, file.read_bytes(), kind, set_cookie)
+                return self.send(200, self._framed(file.read_bytes(), kind), kind, set_cookie)
         return self.send(404, 'not found', cookie=set_cookie)
+
+    def _framed(self, body, kind: str):
+        """The page as served: an HTML page opened from the /lab frame gets the sleep's script first."""
+        if kind.startswith('text/html') and lab_sleep.framed(self.headers.get('Cookie')):
+            return lab_sleep.inject(body.encode('utf-8') if isinstance(body, str) else body)
+        return body
 
     def _page_file(self, path: str) -> Path | None:
         """The page file at this URL path (/ is index.html), or None; never one outside page_dir."""
