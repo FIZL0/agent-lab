@@ -4,6 +4,7 @@ repo = "https://github.com/FIZL0/agent-lab-plan.git"  # the plan lives in its ow
 [run]
 test = "for t in tests/test_*.py; do python3 \"$t\" || exit 1; done"  # the gate: every test file, stop at the first failure
 rules = "AGENTS.md"
+mode = "rapid"
 
 [models]
 provider = "copilot"
