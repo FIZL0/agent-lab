@@ -8,3 +8,14 @@ mode = "rapid"
 
 [models]
 provider = "copilot"
+
+[run.tools.lab]
+label = "Lab"
+description = "agent-lab: serves a project's page with fake answers, so agents try page changes without touching real state; take screenshots with python3 -m lab.view"
+start = "python3 -m lab --chat --adapter adapters/agent_runner --bind 0.0.0.0"
+page = ":8791"
+check = "python3 -c 'import socket,sys; socket.create_connection((\"127.0.0.1\", 8791), 3)' 2>/dev/null || exit 69"  # 0 when the port answers, 69 when not
+
+[[run.tools.lab.buttons]]
+label = "Restart"
+cmd = "agent-runner device stop lab; agent-runner device start lab"
