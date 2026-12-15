@@ -465,5 +465,49 @@ finally:
     shutil.rmtree(_tt, ignore_errors=True)
 check('id="termb"' in H and "post('/lab/chat/terminal'" in H, 'the panel has a Terminal button that opens the ttyd frame')
 
+# F27d: the change list: items, Keep one, Remove one, Keep all, Remove all
+_ct = Path(tempfile.mkdtemp())
+try:
+    (_ct / 'pg').mkdir()
+    (_ct / 'pg' / 'index.html').write_text('<p>hi</p>\n')
+    (_ct / 'pg' / 'a.css').write_text('p{}\n')
+    repo(_ct)
+    _cpage = Adapter(name='changes', page_dir=_ct / 'pg')
+    _cc = C.Chat(_cpage, root=_ct, agent=['echo'])
+    _cc.worktree = _ct
+    _ca = C.ChatAdapter(_cpage, _cc)
+
+    def _post(p, b):
+        return json.loads(_ca.answer(C.Request('POST', p, body=json.dumps(b).encode())).body)
+
+    def _make():
+        (_ct / 'pg' / 'index.html').write_text('<p>blue</p>\n')
+        (_ct / 'pg' / 'new.css').write_text('h1{}\n')
+        (_ct / 'pg' / 'a.css').unlink(missing_ok=True)
+
+    _make()
+    _it = _post('/lab/chat/items', {})
+    _kinds = {i['path']: i['kind'] for i in _it}
+    check(_kinds == {'pg/index.html': 'changed', 'pg/new.css': 'new', 'pg/a.css': 'removed'}, f'the list names each item: {_it}')
+    check(all(i['name'].startswith(('New file: ', 'Changed file: ', 'Removed file: ')) for i in _it), 'each item in plain words')
+    _k = _post('/lab/chat/keep', {'only': ['pg/new.css']})
+    check(_k['ok'] and _k['files'] == ['pg/new.css'], f'Keep one keeps only that file: {_k}')
+    check('pg/new.css' in git('show', '--name-only', 'HEAD', cwd=_ct) and
+          {i['path'] for i in _cc.items()} == {'pg/index.html', 'pg/a.css'}, 'the others stay in the list, uncommitted')
+    _r = _post('/lab/chat/remove', {'path': 'pg/index.html'})
+    check(_r['removed'] == ['pg/index.html'] and (_ct / 'pg' / 'index.html').read_text() == '<p>hi</p>\n'
+          and [i['path'] for i in _cc.items()] == ['pg/a.css'], 'Remove one puts that file back')
+    _r = _post('/lab/chat/remove', {})
+    check(_r['ok'] and (_ct / 'pg' / 'a.css').exists() and _cc.items() == [], 'Remove all puts every item back')
+    _make()
+    _k = _post('/lab/chat/keep', {})
+    check(_k['ok'] and sorted(_k['files']) == ['pg/a.css', 'pg/index.html'] and _cc.items() == [], f'Keep all keeps every item: {_k}')
+    (_ct / 'pg' / 'n2.css').write_text('x\n')
+    _r = _post('/lab/chat/remove', {'path': 'pg/n2.css'})
+    check(not (_ct / 'pg' / 'n2.css').exists(), 'Remove of a new file deletes it')
+finally:
+    shutil.rmtree(_ct, ignore_errors=True)
+check('id="keepall"' in H and 'id="removeall"' in H and "post('/lab/chat/remove'" in H, 'the panel has the change list')
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)

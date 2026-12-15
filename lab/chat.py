@@ -275,9 +275,46 @@ class Chat:
         out = git('diff', '--cached', '--name-only', '--no-renames', cwd=self.worktree, check=False)
         return [ln.strip() for ln in out.splitlines() if ln.strip()]
 
-    def keep(self, title: str = '') -> dict:
-        """Keep it: commit the lab change on the lab branch, save its patch, and have the adapter file a task."""
+    def items(self) -> list[dict]:
+        """F27d: the change list: each file the chat's changes made, changed or removed in the lab worktree, in plain words."""
+        if not self.changed():
+            return []
+        out = git('diff', '--cached', '--name-status', '--no-renames', cwd=self.worktree, check=False)
+        got = []
+        for ln in out.splitlines():
+            st, _, path = ln.partition('\t')
+            if not path:
+                continue
+            kind = {'A': 'new', 'D': 'removed'}.get(st[:1], 'changed')
+            word = {'new': 'New file', 'removed': 'Removed file', 'changed': 'Changed file'}[kind]
+            got.append({'path': path, 'kind': kind, 'name': f'{word}: {Path(path).name} (in {Path(path).parent.as_posix()})'})
+        return got
+
+    def remove(self, path: str = '') -> dict:
+        """F27d: Remove: put one item (or, with no path, every item) back as it was in the lab worktree."""
+        items = self.items()
+        chosen = [i for i in items if not path or i['path'] == path]
+        if not chosen:
+            return {'ok': False, 'removed': []}
+        for i in chosen:
+            git('reset', '-q', '--', i['path'], cwd=self.worktree, check=False)
+            if i['kind'] == 'new':
+                (self.worktree / i['path']).unlink(missing_ok=True)
+            else:
+                git('checkout', 'HEAD', '--', i['path'], cwd=self.worktree, check=False)
+        names = [i['path'] for i in chosen]
+        self.add('lab', 'Removed: ' + ', '.join(names))
+        return {'ok': True, 'removed': names}
+
+    def keep(self, title: str = '', only: list[str] | None = None) -> dict:
+        """Keep it: commit the lab change on the lab branch, save its patch, and have the adapter file a task.
+        With `only` (F27d's Keep on one item), just those files; the rest stay in the worktree, uncommitted."""
         files = self.changed()
+        if only is not None:
+            rest = [f for f in files if f not in only]
+            if rest:
+                git('reset', '-q', '--', *rest, cwd=self.worktree, check=False)
+            files = [f for f in files if f in only]
         if not files:
             self.add('lab', 'Nothing to keep: the page files are unchanged.')
             return {'ok': False, 'files': []}
@@ -432,7 +469,13 @@ class ChatAdapter(Adapter):
                     got['url'] = f'http://127.0.0.1:{got["port"]}/'
                 return Answer.of_json(got)
             if path == '/lab/chat/keep':
-                return Answer.of_json(chat.keep(str(body.get('title', ''))))
+                only = body.get('only')
+                only = [str(p) for p in only] if isinstance(only, list) else None
+                return Answer.of_json(chat.keep(str(body.get('title', '')), only))
+            if path == '/lab/chat/items':
+                return Answer.of_json(chat.items())
+            if path == '/lab/chat/remove':
+                return Answer.of_json(chat.remove(str(body.get('path', ''))))
             return Answer.of_json({'error': 'no such lab route'}, 404)
         return self.inner.answer(request)
 

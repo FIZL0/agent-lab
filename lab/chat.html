@@ -1,5 +1,6 @@
 <aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="termb" title="Open this chat's session in a terminal">Terminal</button><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
 <div id="lines"></div>
+<section id="changes" aria-label="Changes" hidden><div class="row"><b>Changes</b><span class="gap"></span><button type="button" id="keepall">Keep all</button><button type="button" id="removeall">Remove all</button></div><ul id="items"></ul></section>
 <form id="say"><div id="chips" hidden></div><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
 <button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
 <button type="button" id="mic" title="Say it: the words go into the box" hidden>Mic</button>
@@ -37,7 +38,10 @@ body.chatting>div#lab{margin-right:360px}
 #chat #chips .chip button{position:absolute;top:-6px;right:-6px;min-height:0;width:22px;height:22px;padding:0;border-radius:50%;line-height:1}
 #say.drop{border-color:var(--accent)}
 #term{flex:1;border:0;width:100%;background:#000}#chat #termb.on{border-color:var(--accent);color:var(--accent)}
-#chat.terming #lines,#chat.terming #say{display:none}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
+#chat.terming #lines,#chat.terming #say{display:none}
+#changes{margin:0 var(--s2);padding:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);max-height:30vh;overflow:auto}#changes[hidden]{display:none}
+#changes .row{display:flex;gap:var(--s2);align-items:center}#changes .gap{flex:1}
+#items{list-style:none;margin:var(--s1) 0 0;padding:0}#items li{display:flex;gap:var(--s2);align-items:center;padding:var(--s1) 0;font-size:var(--fs-m)}#items li span{flex:1;overflow-wrap:anywhere}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
 @media (max-width:759px){#chat{width:100%;border-left:0}body.chatting>div#lab{margin-right:0}}</style><script>
 let tapping=false;const fr=document.getElementById('f'),side=document.getElementById('chat');
 function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
@@ -112,6 +116,18 @@ document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onr
    stateSay('Your message was not sent: '+(e&&e.message||e)+'. Is the lab still running?',true);});};
 box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();document.getElementById('say').requestSubmit();}});
 document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
+/* F27d: the change list: each file the chat changed, with Keep and Remove, and Keep all and Remove all */
+const itemsEl=document.getElementById('items'),changesEl=document.getElementById('changes');let seenItems='';
+async function items(){let l=[];try{l=await (await post('/lab/chat/items',{})).json();}catch(e){return;}
+ const k=JSON.stringify(l);if(k===seenItems)return;seenItems=k;changesEl.hidden=!l.length;
+ itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.name;
+  const kb=document.createElement('button'),rb=document.createElement('button');kb.type=rb.type='button';kb.textContent='Keep';rb.textContent='Remove';
+  kb.setAttribute('aria-label','Keep '+x.name);rb.setAttribute('aria-label','Remove '+x.name);
+  kb.onclick=()=>post('/lab/chat/keep',{only:[x.path]}).then(items);rb.onclick=()=>post('/lab/chat/remove',{path:x.path}).then(items);
+  li.append(s,kb,rb);return li;}));}
+document.getElementById('keepall').onclick=()=>post('/lab/chat/keep',{}).then(items);
+document.getElementById('removeall').onclick=()=>{if(confirm('Remove every change the chat made?'))post('/lab/chat/remove',{}).then(items);};
+setInterval(items,2000);items();
 const state=document.createElement('p');state.id='chatstate';state.setAttribute('role','status');state.hidden=true;document.getElementById('lines').appendChild(state);let working=false,waitFrom=0,answers=0,offline=false;
 function stateSay(t,bad){state.textContent=t||'';state.hidden=!t;state.classList.toggle('bad',!!bad);}
 /* an agent's reply as markdown: ported from agent-runner's page renderer (010-plan.logic.js explainBlocks/explainInline/explainTable/explainHTML), unchanged */
