@@ -314,7 +314,7 @@ TERMINAL = ['claude', '--continue', '--permission-mode', 'acceptEdits']  # the c
 
 
 class Terminals:
-    """F27c: the chat's sessions in a ttyd terminal, as agent-runner's chats (its web_terminal.Terminals): one ttyd
+    """F27c: the chat's sessions in a ttyd terminal, as a run's chats do: one ttyd
     per session, on 127.0.0.1 and a free port of its own, started the first time it is opened and reused after. A
     session here is a chat's lab worktree: `claude --continue` there resumes the turns the chat ran in it."""
 
