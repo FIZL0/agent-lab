@@ -1,8 +1,9 @@
 <aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
 <div id="lines"></div>
-<form id="say"><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
+<form id="say"><div id="chips" hidden></div><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
 <button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
 <button type="button" id="mic" title="Say it: the words go into the box" hidden>Mic</button>
+<button type="button" id="attach" title="Add a picture (or paste or drop one in the box)">Picture</button><input type="file" id="pickfile" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
 <button type="button" id="keep" title="Keep this change">Keep it</button><span class="gap"></span>
 <button id="send">Send</button></div></form></aside>
 <style>/*CHAT_TOKENS*/
@@ -31,6 +32,10 @@ body.chatting>div#lab{margin-right:360px}
 #say .row{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}#say .gap{flex:1}
 #chat #send{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 #chat #tapb.on,#chat #mic.on{border-color:var(--accent);color:var(--accent)}
+#chips{display:flex;gap:var(--s2);flex-wrap:wrap;padding:var(--s1)}#chips[hidden]{display:none}
+#chips .chip{position:relative;display:inline-flex}#chips img{width:56px;height:56px;object-fit:cover;border-radius:var(--r-m);border:1px solid var(--line2)}
+#chat #chips .chip button{position:absolute;top:-6px;right:-6px;min-height:0;width:22px;height:22px;padding:0;border-radius:50%;line-height:1}
+#say.drop{border-color:var(--accent)}
 @media (max-width:759px){#chat{width:100%;border-left:0}body.chatting>div#lab{margin-right:0}}</style><script>
 let tapping=false;const fr=document.getElementById('f'),side=document.getElementById('chat');
 function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
@@ -67,15 +72,32 @@ let rec=null;
 if(SR&&window.isSecureContext!==false){mic.hidden=false;mic.onclick=()=>{if(rec){rec.stop();return;}
  const base=box.value?box.value.replace(/\s*$/,' '):'';rec=new SR();rec.lang=navigator.language||'en';
  rec.continuous=true;rec.interimResults=true;
- rec.onresult=ev=>{let w='';for(const r of ev.results)w+=r[0].transcript;box.value=base+w;};
+ rec.onresult=ev=>{let w='';for(const r of ev.results)w+=r[0].transcript;box.value=base+w;keepDraft();};
  rec.onend=rec.onerror=()=>{rec=null;mic.classList.remove('on');};
  try{rec.start();mic.classList.add('on');}catch(e){rec=null;}};}
+/* pictures: pasted, dropped or picked into the box, shown as chips, sent with the message (as agent-runner's chat) */
+let pics=[];const chips=document.getElementById('chips'),sayf=document.getElementById('say'),pickf=document.getElementById('pickfile');
+function showPics(){chips.hidden=!pics.length;chips.replaceChildren(...pics.map((d,i)=>{const c=document.createElement('span');c.className='chip';
+ const im=document.createElement('img');im.src=d;im.alt='Picture '+(i+1);const x=document.createElement('button');x.type='button';
+ x.textContent='\u00d7';x.setAttribute('aria-label','Remove this picture');x.onclick=()=>{pics.splice(i,1);showPics();};c.append(im,x);return c;}));}
+function addPics(files){for(const f of files||[]){if(!/^image\/(png|jpeg|gif|webp)$/.test(f.type)||f.size>7e6||pics.length>=8)continue;
+ const rd=new FileReader();rd.onload=()=>{pics.push(rd.result);showPics();};rd.readAsDataURL(f);}}
+box.addEventListener('paste',ev=>{const fs=[...(ev.clipboardData&&ev.clipboardData.files||[])];if(fs.length){ev.preventDefault();addPics(fs);}});
+sayf.addEventListener('dragover',ev=>{ev.preventDefault();sayf.classList.add('drop');});
+sayf.addEventListener('dragleave',()=>sayf.classList.remove('drop'));
+sayf.addEventListener('drop',ev=>{ev.preventDefault();sayf.classList.remove('drop');addPics(ev.dataTransfer&&ev.dataTransfer.files);});
+document.getElementById('attach').onclick=()=>pickf.click();pickf.onchange=()=>{addPics(pickf.files);pickf.value='';};
+/* the draft: the box's words are kept per project (this lab's title), so a reload or a closed tab gives them back */
+const draftKey='labChatDraft:'+document.title;
+try{box.value=localStorage.getItem(draftKey)||'';}catch(e){}
+function keepDraft(){try{if(box.value)localStorage.setItem(draftKey,box.value);else localStorage.removeItem(draftKey);}catch(e){}}
+box.addEventListener('input',keepDraft);
 document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onresult=null;rec.stop();}
- const said=box.value;if(!said.trim())return;box.value='';
+ const said=box.value,sent=pics.slice();if(!said.trim()&&!sent.length)return;box.value='';pics=[];showPics();keepDraft();
  /* Working… from Send until an agent or lab line comes after it; an error when the send does not get through */
  working=true;waitFrom=answers;stateSay('Working…');
- post('/lab/chat/say',{text:said}).then(r=>{if(!r.ok)throw new Error('the lab answered '+r.status);})
-  .catch(e=>{working=false;box.value=box.value||said;
+ post('/lab/chat/say',{text:said,pictures:sent}).then(r=>{if(!r.ok)throw new Error('the lab answered '+r.status);})
+  .catch(e=>{working=false;box.value=box.value||said;if(!pics.length){pics=sent;showPics();}keepDraft();
    stateSay('Your message was not sent: '+(e&&e.message||e)+'. Is the lab still running?',true);});};
 box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();document.getElementById('say').requestSubmit();}});
 document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});

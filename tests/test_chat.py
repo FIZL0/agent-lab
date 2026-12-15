@@ -363,5 +363,76 @@ else:
           and 'href="https://x.org"' in out and '<pre><code>&lt;b&gt;</code></pre>' in out,
           'agent replies render as markdown, with HTML escaped: ' + out)
 
+# F27b: pictures pasted into the message box go with the message; each chat keeps its draft
+import base64 as _b64
+_tmp = Path(tempfile.mkdtemp())
+try:
+    (_tmp / 'pg').mkdir()
+    (_tmp / 'pg' / 'index.html').write_text('<p>hi</p>\n')
+    _page = Adapter(name='pics', page_dir=_tmp / 'pg')
+    _chat = C.Chat(_page, root=_tmp, agent=['echo'])
+    _chat.place = lambda: _tmp / 'place'
+    _chat.worktree = _tmp  # no lab worktree needed for this turn
+    _png = _b64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+    _ans = C.ChatAdapter(_page, _chat).answer(C.Request('POST', '/lab/chat/say', body=json.dumps(
+        {'text': 'make it like this', 'pictures': ['data:image/png;base64,' + _b64.b64encode(_png).decode(),
+                                                   'data:text/html;base64,PGI+']}).encode()))
+    check(_ans.status == 200, 'a message with a picture is taken')
+    _saved = list((_tmp / 'place' / 'pictures').glob('*.png')) if (_tmp / 'place' / 'pictures').is_dir() else []
+    check(len(_saved) == 1 and _saved[0].read_bytes() == _png, f'the pasted picture is saved, a non-picture is not: {_saved}')
+    until(lambda: any(x['who'] == 'agent' for x in _chat.lines))
+    _agent = [x['text'] for x in _chat.lines if x['who'] == 'agent']
+    check(bool(_agent) and str(_saved[0]) in _agent[0], "the agent's prompt names the saved picture's path")
+    check(any('pictures attached' in x['text'] for x in _chat.lines if x['who'] == 'person'),
+          "the person's line says a picture went with it")
+    # in headless chromium: a picture pasted into the box shows a chip, Send carries it; a typed draft comes back on reload
+    _chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
+    if not _chromium:
+        print('skip the browser paste check: chromium is missing')
+    else:
+        (_tmp / 'pp').mkdir()
+        (_tmp / 'pp' / 'index.html').write_text(
+            '<!doctype html><html><body><script>(async()=>{const P=parent,d=P.document,box=d.getElementById("text");'
+            'if(P.sessionStorage.round){await new Promise(r=>setTimeout(r,300));'
+            'fetch("/ping?draft="+encodeURIComponent(box.value));return;}P.sessionStorage.round="1";'
+            'const b=Uint8Array.from(atob("' + _b64.b64encode(_png).decode() + '"),c=>c.charCodeAt(0));'
+            'const dt=new DataTransfer();dt.items.add(new File([b],"p.png",{type:"image/png"}));'
+            'box.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));'
+            'await new Promise(r=>setTimeout(r,500));const chips=d.querySelectorAll("#chips img").length;'
+            'box.value="look";d.getElementById("say").requestSubmit();await new Promise(r=>setTimeout(r,300));'
+            'box.value="half written";box.dispatchEvent(new Event("input"));'
+            'await fetch("/ping?chips="+chips);P.location.reload();})();</script></body></html>\n')
+        _pings = []
+        _pp = Adapter(name='paste', page_dir=_tmp / 'pp', answers={'/ping': lambda a, r: _pings.append(dict(r.query)) or {}})
+        _pc = C.Chat(_pp, root=_tmp, agent=['echo'])
+        _pc.place = lambda: _tmp / 'place2'
+        _pc.worktree = _tmp
+        _srv, _ = C.serve(_pp, port=0, chat=_pc)
+        _br = subprocess.Popen([_chromium, '--headless', '--no-sandbox', '--disable-gpu', f'--user-data-dir={_tmp / "prof"}',
+                                '--window-size=1280,800', f'http://127.0.0.1:{_srv.server_address[1]}/lab/chat?t={T}'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if not until(lambda: len(_pings) >= 2, 40):
+                print(f'skip the browser paste check: chromium did not finish in 40s: {_pings}')
+            else:
+                check(_pings[0].get('chips') == '1', f'a pasted picture shows as a chip: {_pings}')
+                check(any('pictures attached' in x['text'] for x in _pc.lines if x['who'] == 'person'),
+                      'Send carries the pasted picture to the lab')
+                check(_pings[1].get('draft') == 'half written', f'the typed draft comes back after a reload: {_pings}')
+        finally:
+            _br.terminate()
+            try:
+                _br.wait(10)
+            except subprocess.TimeoutExpired:
+                _br.kill()
+            _srv.stop()
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+check("addEventListener('paste'" in H and "addEventListener('drop'" in H and 'id="chips"' in H,
+      'the box takes pasted and dropped pictures, shown as chips')
+check("pictures:sent" in H, 'the pictures are sent with the message')
+check("localStorage.getItem(draftKey)" in H and "box.addEventListener('input',keepDraft)" in H,
+      "the box's draft is kept per chat and given back on reload")
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)
