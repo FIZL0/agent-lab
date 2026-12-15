@@ -363,5 +363,35 @@ else:
           and 'href="https://x.org"' in out and '<pre><code>&lt;b&gt;</code></pre>' in out,
           'agent replies render as markdown, with HTML escaped: ' + out)
 
+# F27b: pictures pasted into the message box go with the message; each chat keeps its draft
+import base64 as _b64
+_tmp = Path(tempfile.mkdtemp())
+try:
+    (_tmp / 'pg').mkdir()
+    (_tmp / 'pg' / 'index.html').write_text('<p>hi</p>\n')
+    _page = Adapter(name='pics', page_dir=_tmp / 'pg')
+    _chat = C.Chat(_page, root=_tmp, agent=['echo'])
+    _chat.place = lambda: _tmp / 'place'
+    _chat.worktree = _tmp  # no lab worktree needed for this turn
+    _png = _b64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+    _ans = C.ChatAdapter(_page, _chat).answer(C.Request('POST', '/lab/chat/say', body=json.dumps(
+        {'text': 'make it like this', 'pictures': ['data:image/png;base64,' + _b64.b64encode(_png).decode(),
+                                                   'data:text/html;base64,PGI+']}).encode()))
+    check(_ans.status == 200, 'a message with a picture is taken')
+    _saved = list((_tmp / 'place' / 'pictures').glob('*.png')) if (_tmp / 'place' / 'pictures').is_dir() else []
+    check(len(_saved) == 1 and _saved[0].read_bytes() == _png, f'the pasted picture is saved, a non-picture is not: {_saved}')
+    until(lambda: any(x['who'] == 'agent' for x in _chat.lines))
+    _agent = [x['text'] for x in _chat.lines if x['who'] == 'agent']
+    check(bool(_agent) and str(_saved[0]) in _agent[0], "the agent's prompt names the saved picture's path")
+    check(any('pictures attached' in x['text'] for x in _chat.lines if x['who'] == 'person'),
+          "the person's line says a picture went with it")
+finally:
+    shutil.rmtree(_tmp, ignore_errors=True)
+check("addEventListener('paste'" in H and "addEventListener('drop'" in H and 'id="chips"' in H,
+      'the box takes pasted and dropped pictures, shown as chips')
+check("pictures:sent" in H, 'the pictures are sent with the message')
+check("localStorage.getItem(draftKey)" in H and "box.addEventListener('input',keepDraft)" in H,
+      "the box's draft is kept per chat and given back on reload")
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)

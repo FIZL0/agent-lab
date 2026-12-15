@@ -34,6 +34,7 @@ What the chat asks of the adapter, each one optional (the default is in brackets
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -207,7 +208,33 @@ class Chat:
         return (f'{brief} The person looked at these elements:\n{where}\n\nThey ask: {said}\n'
                 f'Make the change, then say in one or two lines what you changed.{sleep}')
 
-    def say(self, said: str, wait: bool = False) -> None:
+    def save_pictures(self, pictures) -> list[str]:
+        """Pictures pasted or dropped into the message box (data: URLs), saved under place()/pictures; their paths."""
+        out = []
+        for i, d in enumerate(list(pictures or [])[:8]):
+            m = re.match(r'data:image/(png|jpeg|gif|webp);base64,(.+)$', str(d.get('data', '') if isinstance(d, dict) else d), re.S)
+            if not m:
+                continue
+            try:
+                raw = base64.b64decode(m.group(2), validate=True)
+            except ValueError:
+                continue
+            if len(raw) > 10_000_000:
+                continue
+            at = self.place() / 'pictures'
+            at.mkdir(parents=True, exist_ok=True)
+            f = at / f'{time.strftime("%Y%m%d-%H%M%S")}-{i}-{hashlib.sha256(raw).hexdigest()[:8]}.{m.group(1).replace("jpeg", "jpg")}'
+            f.write_bytes(raw)
+            out.append(str(f))
+        return out
+
+    def say(self, said: str, wait: bool = False, pictures=None) -> None:
+        files = self.save_pictures(pictures)
+        if files:
+            names = ', '.join(Path(f).name for f in files)
+            said = (said + '\n' if said else '') + f'(pictures attached: {names})'
+            with self.lock:
+                self.taps.extend(f'A picture the person attached (read it): {f}' for f in files)
         self.add('person', said)
         with self.lock:
             self.waiting.append(said)
@@ -335,7 +362,8 @@ class ChatAdapter(Adapter):
             if path == '/lab/chat/pick':
                 return Answer.of_json(inspect_pick.pick(chat, body))
             if path == '/lab/chat/say':
-                chat.say(str(body.get('text', '')))
+                pics = body.get('pictures') if isinstance(body.get('pictures'), list) else []
+                chat.say(str(body.get('text', '')), pictures=pics)
                 return Answer.of_json({'ok': True})
             if path == '/lab/chat/keep':
                 return Answer.of_json(chat.keep(str(body.get('title', ''))))
