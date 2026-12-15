@@ -167,8 +167,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, 'no token: open the page with ?t=<token>')
         set_cookie = given is not None
         path = unquote(url.path) or '/'
-        if (path == '/' and given is None and self.command in ('GET', 'HEAD')
-                and self.headers.get('Sec-Fetch-Dest') == 'document'):
+        if path == '/' and given is None and self.command in ('GET', 'HEAD') and self._top_page():
             # B10: a bare / opened as a page (the run page's Lab link) gets the lab's frame, not the page alone
             return self.send(302, '', extra=[('Location', self.server.lab.home)])
         if self.command in ('GET', 'HEAD'):
@@ -206,6 +205,17 @@ class Handler(BaseHTTPRequestHandler):
                     kind += '; charset=utf-8'
                 return self.send(200, self._framed(file.read_bytes(), kind), kind, set_cookie)
         return self.send(404, 'not found', cookie=set_cookie)
+
+    def _top_page(self) -> bool:
+        """A page the browser opens by itself, not in the lab's frame. Sec-Fetch-Dest says so when sent; over plain
+        http on a tailnet address it is not (no secure context, B14), so then: an HTML navigation whose Referer is not
+        this lab's own host (the Tools page's link, a typed address)."""
+        dest = self.headers.get('Sec-Fetch-Dest')
+        if dest:
+            return dest == 'document'
+        if 'text/html' not in (self.headers.get('Accept') or ''):
+            return False
+        return urlsplit(self.headers.get('Referer') or '').netloc != (self.headers.get('Host') or '')
 
     def _framed(self, body, kind: str):
         """The page as served: an HTML page opened from the /lab frame gets the sleep's script first."""

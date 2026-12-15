@@ -75,6 +75,15 @@ try:
     with urllib.request.urlopen(r, timeout=10) as got:
         check(got.status == 200 and urlsplit(got.url).path == '/lab' and 'id="f"' in got.read().decode(),
               'a bare / opened as a page (the run page\'s link) lands on the /lab frame (B10)')
+    # B14: over plain http on a tailnet address the browser sends no Sec-Fetch-* headers (not a secure context)
+    nav = {'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8', 'Referer': 'http://runhost:8770/'}
+    with urllib.request.urlopen(urllib.request.Request(f'{base}/', headers=nav), timeout=10) as got:
+        check(got.status == 200 and urlsplit(got.url).path == '/lab' and 'id="f"' in got.read().decode(),
+              'a bare / opened from the Tools page over plain http (no Sec-Fetch-Dest) lands on the /lab frame (B14)')
+    inside = dict(nav, Referer=f'{base}/lab?t={T}')
+    with urllib.request.urlopen(urllib.request.Request(f'{base}/', headers=inside), timeout=10) as got:
+        check(urlsplit(got.url).path == '/' and 'id="greeting"' in got.read().decode(),
+              'a bare / opened from a page of the lab itself (same host Referer) still serves the project\'s page (B14)')
     check(call(f'{base}/')[0] == 200 and 'id="greeting"' in call(f'{base}/')[1],
           '/ in the frame (not a top page) still serves the project\'s page')
     check(call(f'{base}/nope?t={T}')[0] == 404, 'a request the adapter has no answer for gets 404')
