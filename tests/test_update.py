@@ -60,6 +60,28 @@ def main() -> int:
           and not update.off({'AGENT_LAB_NO_UPDATE': '0'}))
     check('a checkout has no installed version', update.installed_version() is None)
     from lab import __main__ as cli
+    # the lab's own wiring: its chat list's busy flags hold the update back; the server closes before the restart
+    from types import SimpleNamespace as NS
+    chat = NS(busy=True)
+    chats = NS(chats=[NS(busy=False), chat])
+    log = []
+    srv = NS(server_close=lambda: log.append(('close',)))
+    check('off switch: --no-update starts no check', cli.start_updater(True, chats, srv, env={}) is None)
+    check('off switch: env starts no check',
+          cli.start_updater(False, chats, srv, env={'AGENT_LAB_NO_UPDATE': '1'}) is None)
+    u = cli.start_updater(False, chats, srv, env={}, current=lambda: '0.1.0', latest=lambda: 'v0.2.0',
+                          upgrade=lambda t: log.append(('upgrade', t)) or True,
+                          restart=lambda: log.append(('restart',)), every=0.05, idle_retry=0.02)
+    time.sleep(0.2)
+    check('lab: no upgrade while a chat reply is in progress', log == [], log)
+    chat.busy = False
+    deadline = time.time() + 5
+    while len(log) < 3 and time.time() < deadline:
+        time.sleep(0.02)
+    u.stopped.set()
+    check('lab: upgrades, closes its server, restarts once idle',
+          log[:3] == [('upgrade', 'v0.2.0'), ('close',), ('restart',)], log)
+    check('without --chat the lab is never busy', cli.chats_busy(None) is False)
     try:
         cli.main(['--adapter', '/nonexistent', '--no-update'])
         check('--no-update is an option', True)

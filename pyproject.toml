@@ -7,7 +7,7 @@ name = "agent-lab"
 version = "0.1.0"
 description = "The lab: open a project's web page on fake example data, with a chat whose agent changes it live"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = []
 
 [project.scripts]

@@ -91,7 +91,7 @@ class Updater:
 
     def step(self) -> str:
         """One check: 'none' (up to date or unknown), 'busy' (newer, held back), 'failed', or 'restarted'."""
-        tag = self.waiting or self.newer()
+        tag = self.newer() or self.waiting
         if not tag:
             return 'none'
         if self.busy():

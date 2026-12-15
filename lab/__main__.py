@@ -30,6 +30,18 @@ def open_url(bind: str, port: int, path: str, token: str) -> str:
     return f'http://{host}:{port}{path}?t={quote(token, safe="")}'
 
 
+def chats_busy(chats) -> bool:
+    """A chat reply is in progress in the chat list (none without --chat)."""
+    return chats is not None and any(c.busy for c in list(chats.chats))
+
+
+def start_updater(no_update: bool, chats, srv, env=None, **kw):
+    """F26: the update check, unless switched off; it upgrades and restarts only when no chat is busy."""
+    if no_update or update.off(env):
+        return None
+    return update.Updater(busy=lambda: chats_busy(chats), before_restart=srv.server_close, **kw).start()
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog='agent-lab', description=__doc__.splitlines()[0])
     ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
@@ -61,9 +73,7 @@ def main(argv: list[str]) -> int:
     path = '/lab/chat' if a.chat else '/lab'
     srv.lab.home = path  # B10: the run page's Lab link opens / with no token: it lands here
     server.restart_on_code_change(srv)  # B11: a fix merged into the lab's checkout goes live by itself
-    if not (a.no_update or update.off()):  # F26: new releases go live by themselves, between chat replies
-        update.Updater(busy=lambda: chats is not None and any(c.busy for c in list(chats.chats)),
-                       before_restart=srv.server_close).start()
+    start_updater(a.no_update, chats, srv)  # F26: new releases go live by themselves, between chat replies
     print(('lab chat: ' if a.chat else 'lab: ') + open_url(a.bind, srv.server_address[1], path, a.token), flush=True)
     try:
         while True:
