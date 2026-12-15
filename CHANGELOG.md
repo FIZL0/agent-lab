@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: the side chat's Terminal button shows the chat's agent session in a ttyd terminal (F27c)
 ## 0.1.0 (first release)
 
 - Added: the lab serves a project's page with fake answers from its adapter, so page changes are tried without touching real state.
