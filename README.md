@@ -16,6 +16,16 @@ the folder that holds it. Add `--chat` for the lab chat. `--port N` sets the por
 `--chat`; 0 picks a free port. `--bind ADDR` sets the address, 127.0.0.1 by default. It prints the URL to open.
 Example: `python3 -m lab --adapter examples/hello`.
 
+## Install
+
+Install the lab once, as a command you can run from any project folder:
+
+    pipx install git+https://github.com/FIZL0/agent-lab
+    # or: uv tool install git+https://github.com/FIZL0/agent-lab
+
+Then, from your project's folder, write an `adapter.py` (below) and run `agent-lab --adapter PATH`. It takes the
+same options as `python3 -m lab`: `agent-lab --adapter . --chat` starts the lab chat on the adapter in this folder.
+
 ## The rule
 
 The lab never reaches or changes a project's real state. Every request the page sends is answered by the project's

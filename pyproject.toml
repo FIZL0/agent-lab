@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-lab"
+version = "0.1.0"
+description = "The lab: open a project's web page on fake example data, with a chat whose agent changes it live"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+agent-lab = "lab.__main__:cli"
+
+[tool.setuptools]
+packages = ["lab"]
+
+[tool.setuptools.package-data]
+lab = ["*.html", "*.js", "*.css"]

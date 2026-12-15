@@ -30,7 +30,7 @@ def open_url(bind: str, port: int, path: str, token: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(prog='python3 -m lab', description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(prog='agent-lab', description=__doc__.splitlines()[0])
     ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
     ap.add_argument('--chat', action='store_true', help='start the lab chat: the lab with a chat pane and a chat list')
     ap.add_argument('--port', type=int, help='the port (default 8790, or 8791 with --chat; 0 picks a free one)')
@@ -66,5 +66,10 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-if __name__ == '__main__':
+def cli() -> None:
+    """The installed `agent-lab` command (pyproject.toml): the same as python3 -m lab."""
     sys.exit(main(sys.argv[1:]))
+
+
+if __name__ == '__main__':
+    cli()
