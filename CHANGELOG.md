@@ -1,0 +1,9 @@
+# Changelog
+
+## Unreleased
+
+## 0.1.0 (first release)
+
+- Added: the lab serves a project's page with fake answers from its adapter, so page changes are tried without touching real state.
+- Added: agent-lab installs as an `agent-lab` command and updates itself to new releases when idle (`--no-update` turns it off).
+- Added: the lab restarts on its new code when its own code changes.
