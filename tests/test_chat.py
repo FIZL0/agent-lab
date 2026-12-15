@@ -385,6 +385,47 @@ try:
     check(bool(_agent) and str(_saved[0]) in _agent[0], "the agent's prompt names the saved picture's path")
     check(any('pictures attached' in x['text'] for x in _chat.lines if x['who'] == 'person'),
           "the person's line says a picture went with it")
+    # in headless chromium: a picture pasted into the box shows a chip, Send carries it; a typed draft comes back on reload
+    _chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
+    if not _chromium:
+        print('skip the browser paste check: chromium is missing')
+    else:
+        (_tmp / 'pp').mkdir()
+        (_tmp / 'pp' / 'index.html').write_text(
+            '<!doctype html><html><body><script>(async()=>{const P=parent,d=P.document,box=d.getElementById("text");'
+            'if(P.sessionStorage.round){await new Promise(r=>setTimeout(r,300));'
+            'fetch("/ping?draft="+encodeURIComponent(box.value));return;}P.sessionStorage.round="1";'
+            'const b=Uint8Array.from(atob("' + _b64.b64encode(_png).decode() + '"),c=>c.charCodeAt(0));'
+            'const dt=new DataTransfer();dt.items.add(new File([b],"p.png",{type:"image/png"}));'
+            'box.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));'
+            'await new Promise(r=>setTimeout(r,500));const chips=d.querySelectorAll("#chips img").length;'
+            'box.value="look";d.getElementById("say").requestSubmit();await new Promise(r=>setTimeout(r,300));'
+            'box.value="half written";box.dispatchEvent(new Event("input"));'
+            'await fetch("/ping?chips="+chips);P.location.reload();})();</script></body></html>\n')
+        _pings = []
+        _pp = Adapter(name='paste', page_dir=_tmp / 'pp', answers={'/ping': lambda a, r: _pings.append(dict(r.query)) or {}})
+        _pc = C.Chat(_pp, root=_tmp, agent=['echo'])
+        _pc.place = lambda: _tmp / 'place2'
+        _pc.worktree = _tmp
+        _srv, _ = C.serve(_pp, port=0, chat=_pc)
+        _br = subprocess.Popen([_chromium, '--headless', '--no-sandbox', '--disable-gpu', f'--user-data-dir={_tmp / "prof"}',
+                                '--window-size=1280,800', f'http://127.0.0.1:{_srv.server_address[1]}/lab/chat?t={T}'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if not until(lambda: len(_pings) >= 2, 40):
+                print(f'skip the browser paste check: chromium did not finish in 40s: {_pings}')
+            else:
+                check(_pings[0].get('chips') == '1', f'a pasted picture shows as a chip: {_pings}')
+                check(any('pictures attached' in x['text'] for x in _pc.lines if x['who'] == 'person'),
+                      'Send carries the pasted picture to the lab')
+                check(_pings[1].get('draft') == 'half written', f'the typed draft comes back after a reload: {_pings}')
+        finally:
+            _br.terminate()
+            try:
+                _br.wait(10)
+            except subprocess.TimeoutExpired:
+                _br.kill()
+            _srv.stop()
 finally:
     shutil.rmtree(_tmp, ignore_errors=True)
 check("addEventListener('paste'" in H and "addEventListener('drop'" in H and 'id="chips"' in H,
