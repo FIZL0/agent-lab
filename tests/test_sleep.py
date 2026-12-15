@@ -177,6 +177,13 @@ try:
     status, frame, headers = call(f'{base}/lab?t={T}')
     check('data-sleep="tab"' in frame and 'data-sleep="lock"' in frame and 'id="wake"' in frame
           and '<option value="300" selected>5 min</option>' in frame, 'the frame has leave tab, lock phone, wake and a time')
+    check('<span class="lbl">Simulate</span>' in frame and '>Leave tab</button>' in frame
+          and '>Lock phone</button>' in frame and '<label class="for">for <select id="nap"' in frame,
+          'the sleep buttons sit in a labelled Simulate group, the time reads "for [5 min]"')
+    check('id="status"' in frame and "'Tab hidden'" in frame and "'Phone locked'" in frame
+          and 'tab left' not in frame, 'the status reads "Tab hidden · N s left", not the doubled wording')
+    check("'Size'" in frame and 'class="seg"' in frame and 'tabular-nums' in frame,
+          'the widths go in a labelled Size control; numbers keep a fixed width')
     cookies = headers.get_all('Set-Cookie') or []
     check(any(c.startswith(f'{sleep.FRAME_COOKIE}=1') for c in cookies), 'the frame marks its page with a cookie')
     jar = f'{server.COOKIE}={T}; {sleep.FRAME_COOKIE}=1'

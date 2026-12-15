@@ -229,19 +229,50 @@ def route(sleep: Sleep, method: str, path: str, body: bytes) -> Answer | None:
     return None
 
 
-FRAME_BUTTONS = ('<span id="sleep"><select id="nap" title="how long">'
+FRAME_BUTTONS = ('<span id="sleep" class="grp" role="group" aria-label="Simulate"><span class="lbl">Simulate</span>'
+                 '<button data-sleep="tab">Leave tab</button><button data-sleep="lock">Lock phone</button>'
+                 '<label class="for">for <select id="nap" title="how long">'
                  + ''.join(f'<option value="{v}"{" selected" if v == 300 else ""}>{k}</option>' for k, v in TIMES.items())
-                 + '</select><button data-sleep="tab">leave tab</button><button data-sleep="lock">lock phone</button>'
-                 '<button id="wake" hidden>wake</button><span id="slept"></span></span>')
+                 + '</select></label><button id="wake" hidden>Wake</button></span>'
+                 '<span id="status"><span id="slept"></span></span>')
 
-FRAME_CSS = ('#sleep{display:flex;flex-wrap:wrap;gap:6px;align-items:center}'
-             '#nap{font:inherit;padding:4px 6px;color:inherit;background:none;border:1px solid var(--line);border-radius:6px}'
-             '#nap option{background:var(--bar)}#slept{color:var(--accent)}')
+# The frame's bar, grouped: Size (a segmented control), Simulate, then a muted status on the right. The width
+# buttons and the reload note come from lab/server.py; FRAME_JS moves them into their groups when the frame loads.
+FRAME_CSS = ('nav{gap:10px 14px;padding:6px 10px}nav>b.name{font-weight:600}'
+             '.grp{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex-wrap:wrap}'
+             '.lbl{font-size:12px;opacity:.65;text-transform:uppercase;letter-spacing:.04em}'
+             'nav button{height:28px;box-sizing:border-box;padding:0 10px;line-height:26px;white-space:nowrap;cursor:pointer}'
+             'nav button:disabled{opacity:.4;cursor:default}'
+             '#size .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}'
+             '#size .seg button{border:0;border-radius:0;border-left:1px solid var(--line)}'
+             '#size .seg button:first-child{border-left:0}'
+             '#size .seg button.on{background:var(--accent);color:#fff}'
+             '#size .seg button small{opacity:.7;margin-left:4px;font-variant-numeric:tabular-nums}'
+             '#sleep button.on{background:var(--accent);border-color:var(--accent);color:#fff}'
+             '.for{display:inline-flex;align-items:center;gap:4px}'
+             '#nap{font:inherit;height:28px;box-sizing:border-box;padding:0 6px;color:inherit;background:none;'
+             'border:1px solid var(--line);border-radius:6px}'
+             '#nap option{background:var(--bar)}'
+             '#status{margin-left:auto;display:inline-flex;gap:12px;align-items:center;font-size:12px;opacity:.75;'
+             'white-space:nowrap;font-variant-numeric:tabular-nums}'
+             '#slept:not(:empty){color:var(--accent);opacity:1}')
 
 FRAME_JS = """
+(function(){const nav=document.querySelector('nav'),ws=[...nav.querySelectorAll('button[data-w]')];
+ const t=nav.firstChild;if(t&&t.nodeType===3&&t.textContent.trim()){const b=document.createElement('b');
+  b.className='name';b.textContent=t.textContent.trim();nav.replaceChild(b,t);}
+ const g=document.createElement('span');g.id='size';g.className='grp';g.setAttribute('role','group');
+ g.setAttribute('aria-label','Size');g.innerHTML='<span class="lbl">Size</span><span class="seg"></span>';
+ ws.forEach(b=>{const m=b.textContent.match(/^(\\S+) (\\d+)$/);if(m)b.innerHTML=m[1]+'<small>'+m[2]+'</small>';
+  g.lastChild.appendChild(b);});
+ nav.insertBefore(g,document.getElementById('sleep'));
+ const said=document.getElementById('said');if(said)document.getElementById('status').appendChild(said);})();
 async function sleepSay(s){const w=document.getElementById('wake'),t=document.getElementById('slept');
- w.hidden=!s.asleep;t.textContent=s.asleep?(s.kind==='lock'?' locked: ':' tab left: ')+Math.ceil(s.left)+' s left':'';
- document.querySelectorAll('[data-sleep]').forEach(b=>b.classList.toggle('on',s.asleep&&b.dataset.sleep===s.kind));}
+ w.hidden=!s.asleep;t.textContent=s.asleep?(s.kind==='lock'?'Phone locked':'Tab hidden')+' \\u00b7 '
+  +String(Math.ceil(s.left)).padStart(2,'\\u2007')+' s left':'';
+ document.querySelectorAll('[data-sleep]').forEach(b=>{const on=s.asleep&&b.dataset.sleep===s.kind;
+  b.classList.toggle('on',on);b.disabled=s.asleep&&!on;});
+ document.getElementById('nap').disabled=!!s.asleep;}
 async function sleepPost(path,body){try{sleepSay(await (await fetch(path,{method:'POST',body:JSON.stringify(body||{})})).json())}catch(e){}}
 document.querySelectorAll('[data-sleep]').forEach(b=>b.onclick=()=>sleepPost('/lab/sleep',
  {kind:b.dataset.sleep,seconds:+document.getElementById('nap').value}));
