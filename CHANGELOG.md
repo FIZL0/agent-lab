@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a one-file --page page now shows the chat agent's edits (T25)
 - Added: the side chat's Terminal button shows the chat's agent session in a ttyd terminal (F27c)
 ## 0.1.0 (first release)
 
