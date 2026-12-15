@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import mimetypes
+import os
 import sys
 import threading
 import time
@@ -263,6 +264,30 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
     return srv
 
 
+def code_print() -> str:
+    """The print of the lab's own code (lab/*.py): it changes when a fix lands in the lab's checkout."""
+    return ';'.join(f'{p.name}:{p.stat().st_mtime_ns}' for p in sorted((ROOT / 'lab').glob('*.py')))
+
+
+def restart_on_code_change(srv: LabServer) -> None:
+    """B11: a long-running lab (the run's Lab tool) kept serving the code it started with after a fix merged. Watch
+    the lab's own code; once it changes, start again with the same command, on the same port, so the fix is live."""
+    first = code_print()
+
+    def watch() -> None:
+        while not srv.stopped.wait(1):
+            try:
+                if code_print() == first:
+                    continue
+            except OSError:  # a file being replaced: look again
+                continue
+            time.sleep(0.5)  # let the rest of the change land
+            srv.server_close()
+            os.execv(sys.executable, [sys.executable] + sys.orig_argv[1:])
+
+    threading.Thread(target=watch, name='lab-code-watch', daemon=True).start()
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
@@ -271,6 +296,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--token', default=TOKEN)
     a = ap.parse_args(argv)
     srv = serve(load(a.adapter), a.port, a.bind, a.token)
+    restart_on_code_change(srv)
     print(f'lab: http://{a.bind}:{srv.server_address[1]}/lab?t={quote(a.token, safe="")}', flush=True)
     try:
         while True:

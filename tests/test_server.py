@@ -223,5 +223,35 @@ else:
                 browser.kill()
             srv.stop()
 
+# B11: a lab started with `python3 -m lab` serves the lab code it started with; once its own code changes (a fix
+# merged into its checkout) it starts again on the new code, on the same port.
+import socket  # noqa: E402
+with tempfile.TemporaryDirectory() as tmp:
+    shutil.copytree(ROOT / 'lab', Path(tmp) / 'lab', ignore=shutil.ignore_patterns('__pycache__'))
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    proc = subprocess.Popen([sys.executable, '-m', 'lab', '--adapter', str(HELLO), '--port', str(port)], cwd=tmp,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        proc.stdout.readline()
+        url = f'http://127.0.0.1:{port}/hello?t=bad'
+        status, body, _ = call(url)
+        check(status == 403 and body == 'wrong token', 'the started lab answers a wrong token')
+        code = Path(tmp) / 'lab' / 'server.py'
+        text = code.read_text(encoding='utf-8')
+        code.write_text(text.replace("'wrong token')", "'wrong token (new code)')"), encoding='utf-8')
+        body, end = '', time.monotonic() + 15
+        while time.monotonic() < end and body != 'wrong token (new code)':
+            time.sleep(0.2)
+            try:
+                status, body, _ = call(url)
+            except OSError:
+                pass
+        check(body == 'wrong token (new code)', 'after its own code changed, the lab serves the new code (B11)')
+    finally:
+        proc.kill()
+        proc.wait(10)
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)

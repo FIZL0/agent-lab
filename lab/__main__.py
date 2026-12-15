@@ -56,6 +56,7 @@ def main(argv: list[str]) -> int:
         return 2
     path = '/lab/chat' if a.chat else '/lab'
     srv.lab.home = path  # B10: the run page's Lab link opens / with no token: it lands here
+    server.restart_on_code_change(srv)  # B11: a fix merged into the lab's checkout goes live by itself
     print(('lab chat: ' if a.chat else 'lab: ') + open_url(a.bind, srv.server_address[1], path, a.token), flush=True)
     try:
         while True:
