@@ -135,5 +135,6 @@ class StaticPage(Adapter):
 
     def answer(self, request: Request) -> Answer | None:
         if self.file is not None and request.method.upper() == 'GET' and request.path == '/':
-            return Answer(200, 'text/html; charset=utf-8', self.file.read_bytes())
+            # T25: read it from the current page_dir, which the chat moves to its lab worktree, where the agent edits
+            return Answer(200, 'text/html; charset=utf-8', (Path(self.page_dir) / self.file.name).read_bytes())
         return None
