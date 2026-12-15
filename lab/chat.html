@@ -1,5 +1,5 @@
 <aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
-<div id="lines"></div>
+<div id="lines"></div><p id="chatstate" role="status" hidden></p>
 <form id="say"><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
 <button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
 <button type="button" id="mic" title="Say it: the words go into the box" hidden>Mic</button>
@@ -22,6 +22,7 @@ body.chatting>div#lab{margin-right:360px}
 #lines .person{align-self:flex-end;max-width:85%;background:var(--bubble);padding:var(--s2) var(--s3);border-radius:var(--r-l)}
 #lines .agent{font-family:var(--serif)}
 #lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
+#chatstate{margin:0 var(--s3);color:var(--muted);font-size:var(--fs-m)}#chatstate.bad{color:var(--bad,#b3261e)}
 #say textarea{display:block;width:100%;box-sizing:border-box;resize:none;font:var(--fs-b)/1.4 var(--mono);color:var(--fg);background:none;border:0;outline:0;padding:var(--s1) var(--s2)}
 #say textarea::placeholder{color:var(--faint)}
 #say .row{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}#say .gap{flex:1}
@@ -67,11 +68,23 @@ if(SR&&window.isSecureContext!==false){mic.hidden=false;mic.onclick=()=>{if(rec)
  rec.onend=rec.onerror=()=>{rec=null;mic.classList.remove('on');};
  try{rec.start();mic.classList.add('on');}catch(e){rec=null;}};}
 document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onresult=null;rec.stop();}
- if(box.value.trim())post('/lab/chat/say',{text:box.value});box.value='';};
+ const said=box.value;if(!said.trim())return;box.value='';
+ /* Working… from Send until an agent or lab line comes after it; an error when the send does not get through */
+ working=true;waitFrom=answers;stateSay('Working…');
+ post('/lab/chat/say',{text:said}).then(r=>{if(!r.ok)throw new Error('the lab answered '+r.status);})
+  .catch(e=>{working=false;box.value=box.value||said;
+   stateSay('Your message was not sent: '+(e&&e.message||e)+'. Is the lab still running?',true);});};
 document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
+const state=document.getElementById('chatstate');let working=false,waitFrom=0,answers=0,offline=false;
+function stateSay(t,bad){state.textContent=t||'';state.hidden=!t;state.classList.toggle('bad',!!bad);}
 let seenLines=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
+ answers=l.filter(x=>(x.who==='agent'||x.who==='lab')&&!/still at work/.test(x.text)).length;
+ if(offline){offline=false;stateSay(working?'Working…':'');}
+ if(working&&answers>waitFrom){working=false;stateSay('');}
  if(l.length!==seenLines){seenLines=l.length;
  const out=document.getElementById('lines');out.replaceChildren(...l.map(x=>{const p=document.createElement('p');
  p.className=x.who;p.textContent=(x.who==='agent'?'Agent: ':'')+x.text;return p;}));
- out.scrollTop=out.scrollHeight;}}catch(e){}setTimeout(lines,700);}lines();
+ out.scrollTop=out.scrollHeight;}}catch(e){offline=true;
+ stateSay('The lab is not connected: start it again (python3 -m lab.chat) and this panel picks it up.',true);}
+ setTimeout(lines,700);}lines();
 </script>
