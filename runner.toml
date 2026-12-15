@@ -12,9 +12,9 @@ provider = "copilot"
 [run.tools.lab]
 label = "Lab"
 description = "agent-lab: serves a project's page with fake answers, so agents try page changes without touching real state; take screenshots with python3 -m lab.view"
-start = "python3 -m lab --chat --adapter adapters/agent_runner --bind 0.0.0.0"
-page = ":8791"
-check = "python3 -c 'import socket,sys; socket.create_connection((\"127.0.0.1\", 8791), 3)' 2>/dev/null || exit 69"  # 0 when the port answers, 69 when not
+start = "python3 -m lab --chat --adapter adapters/agent_runner --bind 0.0.0.0 --port 8851"  # 8851: outside 8770-8799, which tailscale serve holds on the tailnet IP
+page = ":8851"
+check = "python3 -c 'import socket,sys; socket.create_connection((\"127.0.0.1\", 8851), 3)' 2>/dev/null || exit 69"  # 0 when the port answers, 69 when not
 
 [[run.tools.lab.buttons]]
 label = "Restart"
