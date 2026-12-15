@@ -1,4 +1,4 @@
-"""The lab updates itself to new releases (F26), like agent-runner's auto_upgrade.
+"""The lab updates itself to new releases (F26), as a run auto-upgrades.
 
 On start and then every hour, it reads the newest release tag (vX.Y.Z) of the lab's repository. When that is newer
 than the installed version and the lab is idle (no chat reply in progress), it upgrades the installed copy and
