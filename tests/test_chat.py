@@ -343,5 +343,25 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# F27a: side chat basics
+H = (ROOT / 'lab' / 'chat.html').read_text(encoding='utf-8')
+check("ev.key==='Enter'&&!ev.shiftKey" in H and 'requestSubmit' in H, 'Enter sends, Shift+Enter keeps a new line')
+check('<p id="chatstate"' not in H and "appendChild(state)" in H, 'no empty bar above the message box: the status sits in the lines')
+check("'Agent: '" not in H, "agent replies carry no 'Agent:' prefix")
+check('#lines .agent{font-family:var(--sans)' in H, 'agent replies are bubbles in the sans font')
+node = shutil.which('node')
+if not node:
+    print('skip markdown render check: node is missing')
+else:
+    import re as _re
+    js = _re.search(r'const E_=.*?const md=s=>explainHTML\(explainBlocks\(s\)\);', H, _re.S).group(0)
+    src = js + (';process.stdout.write(md("# Hi\\n**bold**, *it* and `x<y`\\n\\n- one\\n- two\\n\\n'
+                '| a | b |\\n|---|---|\\n| 1 | 2 |\\n\\n[link](https://x.org)\\n\\n```\\n<b>\\n```"))')
+    out = subprocess.run([node, '-e', src], capture_output=True, text=True).stdout
+    check('<h3>Hi</h3>' in out and '<b>bold</b>' in out and '<i>it</i>' in out and '<code>x&lt;y</code>' in out
+          and '<ul><li>one</li><li>two</li></ul>' in out and '<th>a</th>' in out and '<td>2</td>' in out
+          and 'href="https://x.org"' in out and '<pre><code>&lt;b&gt;</code></pre>' in out,
+          'agent replies render as markdown, with HTML escaped: ' + out)
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)

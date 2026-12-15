@@ -1,5 +1,5 @@
 <aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
-<div id="lines"></div><p id="chatstate" role="status" hidden></p>
+<div id="lines"></div>
 <form id="say"><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
 <button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
 <button type="button" id="mic" title="Say it: the words go into the box" hidden>Mic</button>
@@ -20,9 +20,12 @@ body.chatting>div#lab{margin-right:360px}
 #lines{flex:1;overflow:auto;padding:var(--s3);display:flex;flex-direction:column;gap:var(--s2)}
 #lines p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 #lines .person{align-self:flex-end;max-width:85%;background:var(--bubble);padding:var(--s2) var(--s3);border-radius:var(--r-l)}
-#lines .agent{font-family:var(--serif)}
+#lines .agent{font-family:var(--sans);white-space:normal;max-width:92%;align-self:flex-start;background:var(--surface);padding:var(--s2) var(--s3);border-radius:var(--r-l)}
+#lines .agent>:first-child{margin-top:0}#lines .agent>:last-child{margin-bottom:0}#lines .agent p,#lines .agent ul,#lines .agent ol,#lines .agent pre{margin:0 0 var(--s2)}#lines .agent ul,#lines .agent ol{padding-left:1.3em}
+#lines .agent code{font:var(--fs-m) var(--mono)}#lines .agent pre{overflow:auto;background:var(--bg);padding:var(--s2);border-radius:var(--r-s)}#lines .agent a{color:var(--accent)}#lines .agent h1,#lines .agent h2,#lines .agent h3{font:600 var(--fs-b) var(--sans);margin:0 0 var(--s1)}
 #lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
-#chatstate{margin:0 var(--s3);color:var(--muted);font-size:var(--fs-m)}#chatstate.bad{color:var(--bad,#b3261e)}
+#lines .agent table{border-collapse:collapse;font-size:var(--fs-m)}#lines .agent .explaintab{overflow:auto;margin:0 0 var(--s2)}#lines .agent th,#lines .agent td{border:1px solid var(--line2);padding:var(--s1) var(--s2);text-align:left}
+#chatstate{margin:0;color:var(--muted);font-size:var(--fs-m)}#chatstate.bad{color:var(--bad,#b3261e)}
 #say textarea{display:block;width:100%;box-sizing:border-box;resize:none;font:var(--fs-b)/1.4 var(--mono);color:var(--fg);background:none;border:0;outline:0;padding:var(--s1) var(--s2)}
 #say textarea::placeholder{color:var(--faint)}
 #say .row{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}#say .gap{flex:1}
@@ -74,16 +77,66 @@ document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onr
  post('/lab/chat/say',{text:said}).then(r=>{if(!r.ok)throw new Error('the lab answered '+r.status);})
   .catch(e=>{working=false;box.value=box.value||said;
    stateSay('Your message was not sent: '+(e&&e.message||e)+'. Is the lab still running?',true);});};
+box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();document.getElementById('say').requestSubmit();}});
 document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
-const state=document.getElementById('chatstate');let working=false,waitFrom=0,answers=0,offline=false;
+const state=document.createElement('p');state.id='chatstate';state.setAttribute('role','status');state.hidden=true;document.getElementById('lines').appendChild(state);let working=false,waitFrom=0,answers=0,offline=false;
 function stateSay(t,bad){state.textContent=t||'';state.hidden=!t;state.classList.toggle('bad',!!bad);}
+/* an agent's reply as markdown: ported from agent-runner's page renderer (010-plan.logic.js explainBlocks/explainInline/explainTable/explainHTML), unchanged */
+const E_=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function explainBlocks(src){
+  const out=[];let code=null,gap=true;
+  const say=s=>s.replace(/!\[([^\]]*)\]\((https?:[^)]*)\)/gi,(_,w,u)=>`[${w||'Picture'}](${u})`).replace(/!\[([^\]]*)\]\([^)]*\)/g,'$1').replace(/\[([^\]]+)\]\((?!https?:\/\/)[^)]*\)/gi,'$1');
+  for(const raw of String(src||'').replace(/\t/g,'  ').split('\n')){
+    const l=raw.trim().replace(/^>\s?/,''), last=out[out.length-1];let m;
+    if(code!==null){if(/^(```|~~~)/.test(l)){out.push({k:'pre',s:code.join('\n')});code=null;gap=true}else code.push(raw);continue}
+    if(/^(```|~~~)/.test(l)){code=[];continue}
+    if(!l||/^([-*_])(\s*\1){2,}$/.test(l)){gap=true;continue}
+    const deep=Math.min(2,Math.floor((raw.length-raw.trimStart().length)/2)), inList=last&&last.k==='li';
+    if(/^\|.*\|$/.test(l)){if(last&&last.k==='table'&&!gap)last.s+='\n'+l;else out.push({k:'table',s:l})}
+    else if(m=/^#{1,6}\s+(.*)$/.exec(l))out.push({k:'h',s:say(m[1])});
+    else if(m=/^(?:[-*+•]|(\d{1,3})[.)])\s+(.*)$/.exec(l))out.push({k:'li',n:m[1]?+m[1]:0,deep,s:say(m[2])});
+    else if(last&&(!gap&&/^(p|li)$/.test(last.k)||inList&&deep))last.s+=(last.k==='li'?' ':'\n')+say(l);
+    else if(say(l))out.push({k:'p',s:say(l)});
+    gap=false;
+  }
+  if(code)out.push({k:'pre',s:code.join('\n')});
+  return out.filter(b=>b.s.trim());
+}
+/* a line's marks: `code`, web links, bold and italic. What is done is held aside, so nothing in it is read again */
+function explainInline(s){
+  const held=[], hold=h=>`\u0001${held.push(h)-1}\u0002`, back=h=>{for(let i=0;i<4&&/\u0001/.test(h);i++)h=h.replace(/\u0001(\d+)\u0002/g,(_,j)=>held[j]);return h};
+  const link=(u,w)=>hold(`<a href="${E_(u)}" target="_blank" rel="noopener noreferrer">${w}</a>`);
+  const marks=t=>t.replace(/\*\*(\S(?:.*?\S)?)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*(\S(?:[^*]*\S)?)\*(?![\w*])/g,'$1<i>$2</i>').replace(/(^|[\s(])_(\S(?:[^_]*\S)?)_(?!\w)/g,'$1<i>$2</i>');
+  const t=String(s).replace(/[\u0001\u0002]/g,'').replace(/(`+)(.+?)\1(?!`)/g,(_,q,c)=>hold(`<code>${E_(c.trim())}</code>`))
+    .replace(/\[([^\]]+)\]\(<?(https?:\/\/(?:[^\s()<>]|\([^\s()]*\))+)>?(?:\s+"[^"]*")?\)/gi,(_,w,u)=>link(u,marks(E_(w))))
+    .replace(/https?:\/\/[^\s<>"`\u0001\u0002]+/gi,u=>{const end=/(?:[.,;:!?'*_\]]|\*\*)+$/.exec(u);let v=end?u.slice(0,end.index):u;
+      while(v.endsWith(')')&&v.split('(').length<v.split(')').length)v=v.slice(0,-1).replace(/[.,;:!?]+$/,'');
+      return link(v,E_(v))+u.slice(v.length)});
+  return back(marks(E_(t))).replace(/\n/g,'<br>');
+}
+function explainTable(s){
+  const rows=s.split('\n').map(r=>r.slice(1,-1).split(/(?<!\\)\|/).map(c=>c.trim().replace(/\\\|/g,'|'))), head=rows[1]&&rows[1].every(c=>/^:?-+:?$/.test(c));
+  return `<div class="explaintab"><table>${rows.map((r,i)=>head&&i===1?'':`<tr>${r.map(c=>head&&!i?`<th>${explainInline(c)}</th>`:`<td>${explainInline(c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function explainHTML(blocks){
+  let h='',open='';const shut=()=>{if(open)h+=`</${open}>`;open=''};
+  for(const b of blocks){
+    if(b.k!=='li')shut();
+    if(b.k==='li'){const t=b.n?'ol':'ul';if(open!==t){shut();h+=`<${t}>`;open=t}
+      h+=`<li${b.n?` value="${b.n}"`:''}${b.deep?` class="deep${b.deep}"`:''}>${explainInline(b.s)}</li>`}
+    else h+=b.k==='pre'?`<pre><code>${E_(b.s)}</code></pre>`:b.k==='table'?explainTable(b.s):`<${b.k==='h'?'h3':'p'}>${explainInline(b.s)}</${b.k==='h'?'h3':'p'}>`;
+  }
+  shut();return h;
+}
+const md=s=>explainHTML(explainBlocks(s));
 let seenLines=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
  answers=l.filter(x=>(x.who==='agent'||x.who==='lab')&&!/still at work/.test(x.text)).length;
  if(offline){offline=false;stateSay(working?'Working…':'');}
  if(working&&answers>waitFrom){working=false;stateSay('');}
  if(l.length!==seenLines){seenLines=l.length;
  const out=document.getElementById('lines');out.replaceChildren(...l.map(x=>{const p=document.createElement('p');
- p.className=x.who;p.textContent=(x.who==='agent'?'Agent: ':'')+x.text;return p;}));
+ if(x.who==='agent'){const d=document.createElement('div');d.className='agent';d.innerHTML=md(x.text);return d;}
+ p.className=x.who;p.textContent=x.text;return p;}),state);
  out.scrollTop=out.scrollHeight;}}catch(e){offline=true;
  stateSay('The lab is not connected: start it again (python3 -m lab.chat) and this panel picks it up.',true);}
  setTimeout(lines,700);}lines();
