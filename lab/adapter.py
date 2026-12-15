@@ -116,3 +116,24 @@ def load(path) -> Adapter:
     if not isinstance(got, Adapter):
         raise TypeError(f'{path} gave {type(got).__name__}, not a lab Adapter')
     return got
+
+
+class StaticPage(Adapter):
+    """F30: a page with no adapter (agent-lab --page PATH): its files served as they are, no example data, no fake
+    answers. PATH is a folder of page files, or one .html file: then its folder is page_dir and / is that file."""
+
+    def __init__(self, path):
+        path = Path(path).resolve()
+        if path.is_dir():
+            self.file = None
+            super().__init__(page_dir=path, name=path.name)
+        elif path.is_file():
+            self.file = path
+            super().__init__(page_dir=path.parent, name=path.stem)
+        else:
+            raise FileNotFoundError(f'no page at {path}')
+
+    def answer(self, request: Request) -> Answer | None:
+        if self.file is not None and request.method.upper() == 'GET' and request.path == '/':
+            return Answer(200, 'text/html; charset=utf-8', self.file.read_bytes())
+        return None

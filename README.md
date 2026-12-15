@@ -16,6 +16,11 @@ the folder that holds it. Add `--chat` for the lab chat. `--port N` sets the por
 `--chat`; 0 picks a free port. `--bind ADDR` sets the address, 127.0.0.1 by default. It prints the URL to open.
 Example: `python3 -m lab --adapter examples/hello`.
 
+A page with no adapter (a concept page, a mock-up): `python3 -m lab --page PATH`, where PATH is an .html file or a
+folder of page files. The lab serves them as they are, with no example data and no fake answers (any other request gets
+a 404). `--chat` (the page must sit in a git checkout), live reload and the phone / tablet / wide widths work as with an adapter.
+Example: `agent-lab --page concept.html --chat`.
+
 ## Install
 
 Install the lab once, as a command you can run from any project folder:

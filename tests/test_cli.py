@@ -88,6 +88,48 @@ try:
 finally:
     stop(proc)
 
+# --- F30: --page on a folder with one index.html: frame, page, and a reload after the file changes
+import tempfile  # noqa: E402
+import time  # noqa: E402
+with tempfile.TemporaryDirectory() as tmp:
+    index = Path(tmp) / 'index.html'
+    index.write_text('<p>one</p>', encoding='utf-8')
+    proc = start('--page', tmp, '--port', '0', '--no-update')
+    try:
+        line = first_line(proc)
+        check(line.startswith('lab: http://127.0.0.1:') and line.endswith('/lab?t=lab'), f'--page prints the /lab URL: {line!r}')
+        if line.startswith('lab: '):
+            url = line[len('lab: '):]
+            status, page = call(url)
+            check(status == 200 and 'data-w="phone"' in page, '--page serves the /lab frame')
+            check(call(url.replace('/lab?', '/?')) == (200, '<p>one</p>'), '--page serves the page')
+            before = call(url.replace('/lab?', '/lab/print?'))[1]
+            index.write_text('<p>two</p>', encoding='utf-8')
+            after, deadline = before, time.time() + 10
+            while after == before and time.time() < deadline:
+                time.sleep(0.2)
+                after = call(url.replace('/lab?', '/lab/print?'))[1]
+            check(after != before, 'a change to the page file reloads it (its print changes)')
+            check(call(url.replace('/lab?', '/?')) == (200, '<p>two</p>'), 'the changed page is served')
+            check(call(url.replace('/lab?', '/api/x?'))[0] == 404, '--page has no fake answers: 404')
+    finally:
+        stop(proc)
+    single = Path(tmp) / 'concept.html'
+    single.write_text('<p>concept</p>', encoding='utf-8')
+    proc = start('--page', str(single), '--port', '0', '--no-update')
+    try:
+        line = first_line(proc)
+        if line.startswith('lab: '):
+            check(call(line[len('lab: '):].replace('/lab?', '/?')) == (200, '<p>concept</p>'), '--page FILE.html serves it at /')
+        else:
+            check(False, f'--page FILE.html starts: {line!r}')
+    finally:
+        stop(proc)
+    r = subprocess.run([sys.executable, '-m', 'lab', '--page', tmp, '--chat', '--port', '0', '--no-update'], cwd=ROOT,
+                       capture_output=True, text=True, timeout=30)
+    check(r.returncode == 2 and 'git checkout' in r.stderr and 'Traceback' not in r.stderr,
+          f'--page --chat outside a git checkout says so: {r.returncode} {r.stderr.strip()!r}')
+
 # --- a wrong adapter: one line, no traceback, exit 2
 r = subprocess.run([sys.executable, '-m', 'lab', '--adapter', str(ROOT / 'no-such-adapter')], cwd=ROOT,
                    capture_output=True, text=True, timeout=30)

@@ -1,6 +1,6 @@
 """Start the lab (or the lab chat) for a project's adapter and print the URL to open.
 
-    python3 -m lab --adapter PATH [--chat] [--port N] [--bind ADDR] [--token T] [--agent CMD]
+    python3 -m lab (--adapter PATH | --page PATH) [--chat] [--port N] [--bind ADDR] [--token T] [--agent CMD]
 
 PATH is the project's adapter.py, or the folder holding it. Without --chat it prints the lab's /lab URL (default port
 8790); with --chat the lab chat's /lab/chat URL (default port 8791), with its chat list (several chats, lab/chats.py).
@@ -19,7 +19,7 @@ from lab import chat as lab_chat
 from lab import server
 from lab import update
 from lab import chats as lab_chats
-from lab.adapter import load
+from lab.adapter import StaticPage, load
 
 PORTS = {False: 8790, True: 8791}  # the default port of the lab, and of the lab chat
 
@@ -44,7 +44,10 @@ def start_updater(no_update: bool, chats, srv, env=None, **kw):
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog='agent-lab', description=__doc__.splitlines()[0])
-    ap.add_argument('--adapter', type=Path, required=True, help="the project's adapter.py, or the folder holding it")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument('--adapter', type=Path, help="the project's adapter.py, or the folder holding it")
+    src.add_argument('--page', type=Path,
+                     help='F30: a page with no adapter: an .html file, or a folder of page files (no fake answers)')
     ap.add_argument('--chat', action='store_true', help='start the lab chat: the lab with a chat pane and a chat list')
     ap.add_argument('--port', type=int, help='the port (default 8790, or 8791 with --chat; 0 picks a free one)')
     ap.add_argument('--bind', default='127.0.0.1', help='the address to listen on (default 127.0.0.1)')
@@ -56,11 +59,18 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     port = PORTS[a.chat] if a.port is None else a.port
     try:
-        adapter = load(a.adapter)
+        adapter = StaticPage(a.page) if a.page else load(a.adapter)
     except Exception as e:  # a missing or broken adapter: say so in one line, not a traceback
-        print(f'lab: cannot load the adapter {a.adapter}: {e}', file=sys.stderr)
+        what = f'the page {a.page}' if a.page else f'the adapter {a.adapter}'
+        print(f'lab: cannot load {what}: {e}', file=sys.stderr)
         return 2
     chats = None
+    if a.chat and a.page:
+        try:
+            lab_chat.project_root(adapter)
+        except Exception:  # the chat works in a git worktree of the page's checkout
+            print(f'lab: --chat needs the page in a git checkout; {a.page} is in none', file=sys.stderr)
+            return 2
     try:
         if a.chat:
             chats = lab_chats.Chats(adapter, agent=shlex.split(a.agent))
