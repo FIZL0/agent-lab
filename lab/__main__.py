@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from lab import chat as lab_chat
 from lab import server
+from lab import update
 from lab import chats as lab_chats
 from lab.adapter import load
 
@@ -38,6 +39,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--token', default=server.TOKEN, help='the token the URL carries (default lab)')
     ap.add_argument('--agent', default=shlex.join(lab_chat.AGENT),
                     help="with --chat: the agent command; the prompt goes last")
+    ap.add_argument('--no-update', action='store_true',
+                    help='do not update to new releases (also: env AGENT_LAB_NO_UPDATE=1)')
     a = ap.parse_args(argv)
     port = PORTS[a.chat] if a.port is None else a.port
     try:
@@ -45,10 +48,11 @@ def main(argv: list[str]) -> int:
     except Exception as e:  # a missing or broken adapter: say so in one line, not a traceback
         print(f'lab: cannot load the adapter {a.adapter}: {e}', file=sys.stderr)
         return 2
+    chats = None
     try:
         if a.chat:
-            srv, _ = lab_chats.serve(adapter, port, a.bind, a.token,  # the chat list: several chats
-                                     lab_chats.Chats(adapter, agent=shlex.split(a.agent)))
+            chats = lab_chats.Chats(adapter, agent=shlex.split(a.agent))
+            srv, _ = lab_chats.serve(adapter, port, a.bind, a.token, chats)  # the chat list: several chats
         else:
             srv = server.serve(adapter, port, a.bind, a.token)
     except OSError as e:  # the port is taken, or the address is not this machine's
@@ -57,6 +61,9 @@ def main(argv: list[str]) -> int:
     path = '/lab/chat' if a.chat else '/lab'
     srv.lab.home = path  # B10: the run page's Lab link opens / with no token: it lands here
     server.restart_on_code_change(srv)  # B11: a fix merged into the lab's checkout goes live by itself
+    if not (a.no_update or update.off()):  # F26: new releases go live by themselves, between chat replies
+        update.Updater(busy=lambda: chats is not None and any(c.busy for c in list(chats.chats)),
+                       before_restart=srv.server_close).start()
     print(('lab chat: ' if a.chat else 'lab: ') + open_url(a.bind, srv.server_address[1], path, a.token), flush=True)
     try:
         while True:

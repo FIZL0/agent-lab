@@ -26,6 +26,10 @@ Install the lab once, as a command you can run from any project folder:
 Then, from your project's folder, write an `adapter.py` (below) and run `agent-lab --adapter PATH`. It takes the
 same options as `python3 -m lab`: `agent-lab --adapter . --chat` starts the lab chat on the adapter in this folder.
 
+An installed lab updates itself: on start and then every hour it looks for a newer release, and when one is out and
+no chat reply is in progress, it installs it and starts again. Turn that off with `--no-update`, or by setting
+`AGENT_LAB_NO_UPDATE=1`.
+
 ## The rule
 
 The lab never reaches or changes a project's real state. Every request the page sends is answered by the project's

@@ -36,7 +36,7 @@ def main() -> int:
             print('FAIL: no agent-lab command after install')
             return 1
         # from a folder that is not the checkout, so the installed copy is the one that runs
-        proc = subprocess.Popen([str(cmd), '--adapter', str(ROOT / 'examples' / 'hello'), '--port', '0'],
+        proc = subprocess.Popen([str(cmd), '--adapter', str(ROOT / 'examples' / 'hello'), '--port', '0', '--no-update'],
                                 cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         line = proc.stdout.readline().strip()
         if not line.startswith('lab: http://'):
