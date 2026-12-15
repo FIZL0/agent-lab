@@ -61,4 +61,11 @@ ADAPTER = Adapter(
 For more, subclass `Adapter`. agent-runner's adapter, `adapters/agent_runner/`, is a full one. The lab core holds
 nothing about any one project.
 
+## A lab of a lab
+
+`python3 -m lab --adapter adapters/agent_lab --chat` opens the lab chat on the lab itself: its page is the lab's own
+chat page, chat list and frame (the files in `lab/`), showing agent-runner's run page inside. Ask the outer chat for a
+change to the lab's page and watch the inner lab reload with it. The inner lab answers from example data: no chat or
+agent starts inside it.
+
 Status: the lab, the lab chat, the sleep fake, the agent's view, the example project and agent-runner's adapter are in. `python3 -m lab` starts them.
