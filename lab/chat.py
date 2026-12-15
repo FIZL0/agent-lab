@@ -141,6 +141,7 @@ class Chat:
         self.url = ''  # the lab's /lab URL with its token, set by serve()
         self.base = ''  # the lab's bare address (http://host:port), set by serve(): lab/sleep.py wants this
         self.token = server.TOKEN  # the lab's token, set by serve()
+        self.terminals = Terminals()  # F27c: the session in a ttyd terminal
         if self.worktree is not None:
             self.branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=self.worktree, check=False).strip()
             self.point(self.worktree)
@@ -309,6 +310,65 @@ class Chat:
         return got
 
 
+TERMINAL = ['claude', '--continue', '--permission-mode', 'acceptEdits']  # the chat's own session, resumed in a terminal
+
+
+class Terminals:
+    """F27c: the chat's sessions in a ttyd terminal, as agent-runner's chats (its web_terminal.Terminals): one ttyd
+    per session, on 127.0.0.1 and a free port of its own, started the first time it is opened and reused after. A
+    session here is a chat's lab worktree: `claude --continue` there resumes the turns the chat ran in it."""
+
+    def __init__(self, ttyd: str = 'ttyd', command=None):
+        self.ttyd, self.command = ttyd, list(command) if command is not None else TERMINAL
+        self.procs: dict[str, tuple[subprocess.Popen, int]] = {}
+        self.lock = threading.Lock()
+
+    def open(self, name: str, cwd: Path) -> dict:
+        """{'ok': True, 'port'} of session `name`'s ttyd, started in `cwd` when it is not up; or {'ok': False, 'out'}."""
+        import shutil
+        import socket
+        import tempfile
+        with self.lock:
+            p = self.procs.get(name)
+            if p and p[0].poll() is None:
+                return {'ok': True, 'port': p[1]}
+            exe = shutil.which(self.ttyd)
+            if not exe:
+                return {'ok': False, 'out': 'The terminal needs ttyd, which this machine lacks: install its ttyd package.'}
+            with socket.create_server(('127.0.0.1', 0)) as s:
+                port = s.getsockname()[1]
+            err = tempfile.TemporaryFile()
+            try:
+                proc = subprocess.Popen([exe, '-W', '-p', str(port), '-i', '127.0.0.1', *self.command], cwd=cwd,
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                        env=agent_env(), start_new_session=True)
+            except OSError as e:
+                err.close()
+                return {'ok': False, 'out': f'ttyd did not start: {e}'}
+            end = time.monotonic() + 5
+            while True:  # one that cannot start ends at once: say so, not a dead frame
+                if proc.poll() is not None:
+                    err.seek(0)
+                    said = err.read().decode(errors='replace').strip()[-300:]
+                    err.close()
+                    return {'ok': False, 'out': f'ttyd ended at once: {said}'}
+                try:
+                    socket.create_connection(('127.0.0.1', port), timeout=0.5).close()
+                    break
+                except OSError:
+                    if time.monotonic() > end:
+                        break
+                    time.sleep(0.05)
+            err.close()
+            self.procs[name] = (proc, port)
+            return {'ok': True, 'port': port}
+
+    def close(self) -> None:
+        for proc, _ in list(self.procs.values()):
+            if proc.poll() is None:
+                proc.terminate()
+
+
 def chat_html(name: str = 'project', token: str = server.TOKEN, style=None) -> str:
     """The lab frame with the chat pane beside it."""
     page = server.frame_html(name, token)
@@ -365,6 +425,12 @@ class ChatAdapter(Adapter):
                 pics = body.get('pictures') if isinstance(body.get('pictures'), list) else []
                 chat.say(str(body.get('text', '')), pictures=pics)
                 return Answer.of_json({'ok': True})
+            if path == '/lab/chat/terminal':
+                wt = chat.make_worktree()
+                got = chat.terminals.open(wt.name, wt)
+                if got['ok']:
+                    got['url'] = f'http://127.0.0.1:{got["port"]}/'
+                return Answer.of_json(got)
             if path == '/lab/chat/keep':
                 return Answer.of_json(chat.keep(str(body.get('title', ''))))
             return Answer.of_json({'error': 'no such lab route'}, 404)

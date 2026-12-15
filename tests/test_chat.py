@@ -434,5 +434,36 @@ check("pictures:sent" in H, 'the pictures are sent with the message')
 check("localStorage.getItem(draftKey)" in H and "box.addEventListener('input',keepDraft)" in H,
       "the box's draft is kept per chat and given back on reload")
 
+# F27c: opening a chat's terminal starts one ttyd and reuses it
+_tt = Path(tempfile.mkdtemp())
+try:
+    (_tt / 'pg').mkdir()
+    (_tt / 'pg' / 'index.html').write_text('<p>hi</p>\n')
+    _tpage = Adapter(name='term', page_dir=_tt / 'pg')
+    _tc = C.Chat(_tpage, root=_tt, agent=['echo'])
+    _tc.worktree = _tt
+    _tc.terminals = C.Terminals(command=['cat'])
+    _calls = []
+    _real_popen = C.subprocess.Popen
+    C.subprocess.Popen = lambda *a, **k: _calls.append(a) or _real_popen(*a, **k)
+    try:
+        _ta = C.ChatAdapter(_tpage, _tc)
+        _t1 = json.loads(_ta.answer(C.Request('POST', '/lab/chat/terminal', body=b'{}')).body)
+        if not shutil.which('ttyd'):
+            check(not _t1['ok'] and 'ttyd' in _t1['out'], f'without ttyd the terminal says so: {_t1}')
+            print('skip the ttyd start check: ttyd is missing')
+        else:
+            _t2 = json.loads(_ta.answer(C.Request('POST', '/lab/chat/terminal', body=b'{}')).body)
+            check(_t1['ok'] and _t1['url'] == f'http://127.0.0.1:{_t1["port"]}/', f'the terminal opens on 127.0.0.1: {_t1}')
+            check(_t2.get('port') == _t1.get('port') and len(_calls) == 1, f'a second open reuses the one ttyd: {_t1} {_t2} {len(_calls)}')
+            with urllib.request.urlopen(_t1['url'], timeout=5) as _r:
+                check(_r.status == 200, 'the ttyd page answers')
+    finally:
+        C.subprocess.Popen = _real_popen
+        _tc.terminals.close()
+finally:
+    shutil.rmtree(_tt, ignore_errors=True)
+check('id="termb"' in H and "post('/lab/chat/terminal'" in H, 'the panel has a Terminal button that opens the ttyd frame')
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)

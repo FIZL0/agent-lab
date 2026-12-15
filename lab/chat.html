@@ -1,4 +1,4 @@
-<aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
+<aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="termb" title="Open this chat's session in a terminal">Terminal</button><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
 <div id="lines"></div>
 <form id="say"><div id="chips" hidden></div><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
 <button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
@@ -36,6 +36,8 @@ body.chatting>div#lab{margin-right:360px}
 #chips .chip{position:relative;display:inline-flex}#chips img{width:56px;height:56px;object-fit:cover;border-radius:var(--r-m);border:1px solid var(--line2)}
 #chat #chips .chip button{position:absolute;top:-6px;right:-6px;min-height:0;width:22px;height:22px;padding:0;border-radius:50%;line-height:1}
 #say.drop{border-color:var(--accent)}
+#term{flex:1;border:0;width:100%;background:#000}#chat #termb.on{border-color:var(--accent);color:var(--accent)}
+#chat.terming #lines,#chat.terming #say{display:none}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
 @media (max-width:759px){#chat{width:100%;border-left:0}body.chatting>div#lab{margin-right:0}}</style><script>
 let tapping=false;const fr=document.getElementById('f'),side=document.getElementById('chat');
 function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
@@ -46,6 +48,15 @@ function chatOpen(on){side.classList.toggle('open',on);cb.classList.toggle('open
  document.body.classList.toggle('chatting',on);if(on)document.getElementById('lines').scrollTop=1e9;}
 cb.onclick=()=>chatOpen(!side.classList.contains('open'));
 document.getElementById('chatx').onclick=()=>chatOpen(false);
+/* F27c: Terminal shows the chat's session in ttyd (as agent-runner's chats); the lab starts one ttyd on first open and reuses it */
+const termb=document.getElementById('termb');let termf=null;
+termb.onclick=async()=>{const on=!side.classList.contains('terming');const old=document.getElementById('termerr');if(old)old.remove();
+ if(!on){side.classList.remove('terming');termb.classList.remove('on');if(termf)termf.hidden=true;return;}
+ let r;try{r=await (await post('/lab/chat/terminal',{})).json();}catch(e){r={ok:false,out:'The lab did not answer: is it still running?'};}
+ if(!r.ok){const p=document.createElement('p');p.id='termerr';p.textContent=r.out||'The terminal did not open.';side.insertBefore(p,document.getElementById('lines'));return;}
+ if(!termf||termf.dataset.url!==r.url){if(termf)termf.remove();termf=document.createElement('iframe');termf.id='term';termf.title='Terminal';
+  termf.dataset.url=r.url;termf.src=r.url;side.insertBefore(termf,document.getElementById('lines'));}
+ termf.hidden=false;side.classList.add('terming');termb.classList.add('on');};
 chatOpen(window.innerWidth>=760);
 /* a tap: the selector path for the agent; the element's words, the layout and the part of the page it is in for the person */
 function where(e){const p=[];for(let n=e;n&&n.nodeType===1&&n.tagName!=='BODY';n=n.parentElement){
