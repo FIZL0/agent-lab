@@ -55,6 +55,7 @@ def main(argv: list[str]) -> int:
         print(f'lab: cannot listen on {a.bind}:{port}: {e.strerror or e}', file=sys.stderr)
         return 2
     path = '/lab/chat' if a.chat else '/lab'
+    srv.lab.home = path  # B10: the run page's Lab link opens / with no token: it lands here
     print(('lab chat: ' if a.chat else 'lab: ') + open_url(a.bind, srv.server_address[1], path, a.token), flush=True)
     try:
         while True:

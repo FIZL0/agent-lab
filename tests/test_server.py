@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -68,8 +69,14 @@ try:
           "the page's own requests get in with the cookie, no ?t")
 
     check(call(f'{base}/?t=wrong')[0] == 403, 'a wrong ?t gets 403')
-    check(call(f'{base}/hello')[0] == 403, 'no token and no cookie gets 403')
-    check(call(f'{base}/hello', cookie=f'{server.COOKIE}=wrong')[0] == 403, 'a wrong cookie gets 403')
+    # B10: the default token 'lab' is no secret, so a link with no ?t (the run page's Lab link, ':8851') gets in
+    check(call(f'{base}/hello')[0] == 200, 'with the default token, no token and no cookie gets in (B10)')
+    r = urllib.request.Request(f'{base}/', headers={'Sec-Fetch-Dest': 'document'})
+    with urllib.request.urlopen(r, timeout=10) as got:
+        check(got.status == 200 and urlsplit(got.url).path == '/lab' and 'id="f"' in got.read().decode(),
+              'a bare / opened as a page (the run page\'s link) lands on the /lab frame (B10)')
+    check(call(f'{base}/')[0] == 200 and 'id="greeting"' in call(f'{base}/')[1],
+          '/ in the frame (not a top page) still serves the project\'s page')
     check(call(f'{base}/nope?t={T}')[0] == 404, 'a request the adapter has no answer for gets 404')
     check(call(f'{base}/../adapter.py?t={T}')[0] == 404 and call(f'{base}/%2e%2e/adapter.py?t={T}')[0] == 404,
           'no file outside the page folder is served')
@@ -147,6 +154,8 @@ with tempfile.TemporaryDirectory() as tmp:
         base = f'http://127.0.0.1:{srv.server_address[1]}'
         check(call(f'{base}/?t=s3cret')[0] == 200 and call(f'{base}/?t={T}')[0] == 403,
               'a lab started with another token takes that one only')
+        check(call(f'{base}/hello')[0] == 403, 'with its own token, no token and no cookie gets 403')
+        check(call(f'{base}/hello', cookie=f'{server.COOKIE}=wrong')[0] == 403, 'a wrong cookie gets 403')
     finally:
         srv.stop()
 

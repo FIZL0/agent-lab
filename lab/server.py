@@ -8,7 +8,8 @@ second when one of the adapter's watched files changes. / is the page itself. Ev
 by the adapter (or is one of its page files); nothing reaches or changes the project: the lab writes no file.
 
 The token: a request gets in with `?t=<token>` or the cookie a right `?t` sets, so the page's own requests (which do
-not carry `?t`) get in once the page was opened with it. A wrong or missing token gets 403.
+not carry `?t`) get in once the page was opened with it. A wrong or missing token gets 403. The default token 'lab' is
+no secret, so a lab started with it lets in a request with no `?t` too (B10: a link from the run page carries none).
 """
 from __future__ import annotations
 
@@ -56,6 +57,7 @@ class Lab:
     def __init__(self, adapter: Adapter, token: str = TOKEN):
         self.adapter = adapter
         self.token = token
+        self.home = '/lab'  # where a bare / opened as a page goes (B10); the chat's is /lab/chat
         self.print = ''
         self.lock = threading.Lock()
         self.sleep = lab_sleep.Sleep()
@@ -160,10 +162,14 @@ class Handler(BaseHTTPRequestHandler):
         given = query.pop('t', None)
         if given is not None and given != token:
             return self.send(403, 'wrong token')
-        if given is None and self._cookie_token() != quote(token, safe=''):
+        if given is None and token != TOKEN and self._cookie_token() != quote(token, safe=''):
             return self.send(403, 'no token: open the page with ?t=<token>')
         set_cookie = given is not None
         path = unquote(url.path) or '/'
+        if (path == '/' and given is None and self.command in ('GET', 'HEAD')
+                and self.headers.get('Sec-Fetch-Dest') == 'document'):
+            # B10: a bare / opened as a page (the run page's Lab link) gets the lab's frame, not the page alone
+            return self.send(302, '', extra=[('Location', self.server.lab.home)])
         if self.command in ('GET', 'HEAD'):
             if path == '/lab':
                 return self.send(200, frame_html(self.server.lab.adapter.name, token), 'text/html; charset=utf-8', set_cookie,

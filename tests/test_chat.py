@@ -126,7 +126,7 @@ try:
     srv, chat = C.serve(hello, port=0, chat=chat)
     try:
         base = f'http://127.0.0.1:{srv.server_address[1]}'
-        check(call(f'{base}/lab/chat')[0] == 403, 'the chat page needs the token')
+        check(call(f'{base}/lab/chat')[0] == 200, 'the default token is no secret: the chat page opens without it (B10)')
         status, page = call(f'{base}/lab/chat?t={T}')
         check(status == 200, '/lab/chat serves the chat page')
         for bit in ('id="f"', 'id="chat"', 'Keep it', '/lab/chat/tap', 'data-w="phone"', f'src="/?t={T}"',

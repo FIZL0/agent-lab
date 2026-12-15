@@ -172,7 +172,7 @@ try:
     for bad in ({'seconds': 300, 'kind': 'nap'}, {'seconds': -1}, {'seconds': 'x'}, [1]):
         status = call(f'{base}/lab/sleep?t={T}', data=json.dumps(bad).encode(), method='POST')[0]
         check(status == 400, f'a bad sleep {json.dumps(bad)} gets 400')
-    check(call(f'{base}/lab/sleep')[0] == 403, 'the sleep needs the token')
+    check(call(f'{base}/lab/sleep?t=wrong')[0] == 403, 'the sleep refuses a wrong token')
 
     status, frame, headers = call(f'{base}/lab?t={T}')
     check('data-sleep="tab"' in frame and 'data-sleep="lock"' in frame and 'id="wake"' in frame
