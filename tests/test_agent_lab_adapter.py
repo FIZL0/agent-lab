@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from lab import chats as lab_chats  # noqa: E402
-from lab import server  # noqa: E402
+from lab import chat_style, server  # noqa: E402
 from lab.adapter import Request, load  # noqa: E402
 
 FAILED = []
@@ -27,6 +27,7 @@ def check(ok, what):
 
 def main() -> int:
     adapter = load(ROOT / 'adapters' / 'agent_lab')
+    inner_addresses = type(adapter).page_html.__globals__['inner_addresses']
     check(adapter.name == 'agent-lab', 'the adapter loads')
     check(Path(adapter.page_dir).resolve() == (ROOT / 'lab').resolve(), "its page files are the lab's own (lab/)")
     watched = {p.name for p in adapter.watch()}
@@ -46,6 +47,8 @@ def main() -> int:
     text = page.body.decode()
     check(page.type.startswith('text/html') and 'id="chat"' in text and 'id="chats"' in text,
           "/ is the inner lab chat's page, with its chat list")
+    made = lab_chats.chats_html(runner.name, server.TOKEN, chat_style.style_file(runner))
+    check(text == inner_addresses(made), "it is put together as the lab chat's own page is")
     check("'/lab/" not in text and '"/lab/' not in text, 'no root /lab/ address is left in it')
     check("'/inner/lab/chat/lines'" in text and "'/inner/lab/chats'" in text, 'its addresses go under /inner')
     check('src="/p/busy/?t=lab"' in text, "the inner frame shows the busy project's run page")

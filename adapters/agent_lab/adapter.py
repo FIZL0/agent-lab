@@ -26,7 +26,6 @@ if str(ROOT) not in sys.path:
 
 from lab import chat as lab_chat  # noqa: E402
 from lab import chat_style, server  # noqa: E402
-from lab import chats as lab_chats  # noqa: E402
 from lab import sleep as lab_sleep  # noqa: E402
 from lab import variations as lab_variations  # noqa: E402
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
@@ -35,7 +34,6 @@ INNER = '/inner'  # the inner lab's own addresses go under here
 PAGE = '/p/busy'  # the inner lab's frame: the busy example project's run page, at its own address (its requests
 # are relative to it, and its Home links need a real /p/KEY/ path)
 LAB_DIR = ROOT / 'lab'
-PAGE_FILES = ('chat.html', 'chats.html', 'variations.js', 'inspect_pick.js')  # what the inner lab's page is made of
 
 EXAMPLE = {
     'chats': [{'id': 'c1', 'name': 'Make the task rows easier to tap', 'open': True, 'busy': False},
@@ -80,28 +78,29 @@ class AgentLabAdapter(Adapter):
         """The inner lab's page files: an edit to one reloads the inner lab."""
         return sorted(p for p in Path(self.page_dir).glob('*') if p.is_file() and p.suffix in ('.html', '.js'))
 
+    def page_file(self, name: str) -> str:
+        """A page file from page_dir (a chat's worktree once the outer chat edits them), else the lab's own."""
+        for base in (Path(self.page_dir), LAB_DIR):
+            try:
+                return (base / name).read_text(encoding='utf-8')
+            except OSError:
+                continue
+        return ''
+
     def page_html(self) -> str:
-        """The inner lab chat's page as lab/chats.py makes it, with the page files read from page_dir (a chat's
-        worktree once the outer chat edits them), and its root addresses moved under INNER."""
+        """The inner lab chat's page, put together as lab/chat.py, lab/variations.py and lab/chats.py do, from the
+        page files in page_dir, and its root addresses moved under INNER."""
         style = chat_style.style_file(self.runner)
-        page = lab_chats.chats_html(self.runner.name, server.TOKEN, style)
-        base = Path(self.page_dir)
-        for name in PAGE_FILES:
-            real, now = LAB_DIR / name, base / name
-            if now.resolve() == real.resolve() or not now.is_file():
-                continue
-            old, new = real.read_text(encoding='utf-8'), now.read_text(encoding='utf-8')
-            if name == 'chat.html':
-                tokens = chat_style.tokens(style)
-                old, new = (t.replace('/*CHAT_TOKENS*/', tokens, 1) for t in (old, new))
-            # chats.html goes in at its END LIST mark, and its list before chat.html's '<div id="lines">': each
-            # side of those marks is found apart
-            mark = {'chat.html': '<div id="lines">', 'chats.html': '<!--END LIST-->'}.get(name)
-            if mark and mark in old and mark in new:
-                for a, b in zip(old.split(mark, 1), new.split(mark, 1)):
-                    page = page.replace(a, b, 1)
-                continue
-            page = page.replace(old, new, 1)
+        page = server.frame_html(self.runner.name, server.TOKEN)  # chat.py's chat_html
+        page = page.replace('<body><nav>', '<body><div id="lab"><nav>', 1)
+        page = page.replace('</main><script>', '</main></div><script>', 1)
+        side = self.page_file('chat.html').replace('/*CHAT_TOKENS*/', chat_style.tokens(style), 1)
+        side += '<script>' + self.page_file('inspect_pick.js') + '</script>'
+        page = page.replace('</body>', side + '</body>', 1)
+        page = page.replace('</body>', '<script>' + self.page_file('variations.js') + '</script></body>', 1)
+        head, _, rest = self.page_file('chats.html').partition('<!--END LIST-->')  # chats.py's chats_html
+        page = page.replace('<div id="lines">', head + '<div id="lines">', 1)
+        page = page.replace('</body>', rest + '</body>', 1)
         return inner_addresses(page)
 
     def inner_answer(self, method: str, path: str, request: Request) -> Answer:
