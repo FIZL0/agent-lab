@@ -290,10 +290,10 @@ def variations_html(name: str = 'project', token: str = server.TOKEN, style=None
     return page.replace('</body>', '<script>' + VARIATIONS_JS.read_text(encoding='utf-8') + '</script></body>', 1)
 
 
-# an absolute path the page loads a file by: src="/app.js", href='/style.css', url(/dot.png), @import "/x.css",
-# import x from '/x.js', import('/x.js') (not //host/..., and not the lab's own /lab/... routes)
 # `python3 -m lab.view shot|record|screen` with no page address before what it does
 BARE_VIEW = re.compile(r'(python3? -m lab\.view\s+)(?=(?:shot|record|screen)\b)')
+# an absolute path the page loads a file by: src="/app.js", href='/style.css', url(/dot.png), @import "/x.css",
+# import x from '/x.js', import('/x.js') (not //host/..., and not the lab's own /lab/... routes)
 ABSOLUTE = re.compile(r'''(\b(?:src|href|poster|action)\s*=\s*["']?|\burl\(\s*["']?|@import\s+["']'''
                       r'''|\bfrom\s*["']|\bimport\s*\(?\s*["'])/(?!/|lab/)''', re.I)
 SRCSET = re.compile(r'''(\bsrcset\s*=\s*)(["'])(.*?)\2''', re.I | re.S)
