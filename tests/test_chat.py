@@ -383,8 +383,29 @@ try:
     until(lambda: any(x['who'] == 'agent' for x in _chat.lines))
     _agent = [x['text'] for x in _chat.lines if x['who'] == 'agent']
     check(bool(_agent) and str(_saved[0]) in _agent[0], "the agent's prompt names the saved picture's path")
-    check(any('pictures attached' in x['text'] for x in _chat.lines if x['who'] == 'person'),
-          "the person's line says a picture went with it")
+    _person = [x for x in _chat.lines if x['who'] == 'person']
+    check(_person and _person[0].get('pictures') == [_saved[0].name] and _person[0]['text'] == 'make it like this',
+          f"the person's line carries the picture by name, not as text: {_person}")
+    _got = C.ChatAdapter(_page, _chat).answer(C.Request('GET', '/lab/chat/picture/' + _saved[0].name))
+    check(_got.status == 200 and _got.type == 'image/png' and _got.body == _png, 'the picture is served for the chat to show')
+    check(C.ChatAdapter(_page, _chat).answer(C.Request('GET', '/lab/chat/picture/..%2Fx.png')).status == 404,
+          'a picture route outside the pictures folder is refused')
+    # F31: messages sent while the agent works are shown queued (no 'still at work' line), then all replies come
+    _gate = _tmp / 'gate'
+    _qc = C.Chat(_page, root=_tmp, agent=['sh', '-c', f'while [ ! -e {_gate} ]; do sleep 0.05; done; echo "reply: $0"'])
+    _qc.place = lambda: _tmp / 'place'
+    _qc.worktree = _tmp
+    _qc.say('one')
+    until(lambda: _qc.busy)
+    _qc.say('two')
+    _qc.say('three', pictures=['data:image/png;base64,' + _b64.b64encode(_png).decode()])
+    _ql = [x for x in _qc.lines if x['who'] == 'person']
+    check([x.get('queued', False) for x in _ql] == [False, True, True], f'messages sent while it works are queued: {_ql}')
+    check(not any(x['who'] == 'lab' for x in _qc.lines), 'no "still at work" line after a queued message')
+    _gate.write_text('')
+    until(lambda: len([x for x in _qc.lines if x['who'] == 'agent']) >= 2 and not _qc.busy)
+    check(len([x for x in _qc.lines if x['who'] == 'agent']) == 2 and not any(x.get('queued') for x in _qc.lines),
+          f'both turns answer, and queued messages are queued no more: {_qc.lines}')
     # in headless chromium: a picture pasted into the box shows a chip, Send carries it; a typed draft comes back on reload
     _chromium = shutil.which('chromium') or shutil.which('chromium-browser') or shutil.which('google-chrome')
     if not _chromium:
@@ -393,8 +414,10 @@ try:
         (_tmp / 'pp').mkdir()
         (_tmp / 'pp' / 'index.html').write_text(
             '<!doctype html><html><body><script>(async()=>{const P=parent,d=P.document,box=d.getElementById("text");'
-            'if(P.sessionStorage.round){await new Promise(r=>setTimeout(r,300));'
-            'fetch("/ping?draft="+encodeURIComponent(box.value));return;}P.sessionStorage.round="1";'
+            'if(P.sessionStorage.round){await new Promise(r=>setTimeout(r,1500));'
+            'const im=d.querySelector("#lines .person .pics img");'
+            'fetch("/ping?draft="+encodeURIComponent(box.value)+"&img="+(im&&im.complete&&im.naturalWidth||0)'
+            '+"&lab="+d.querySelectorAll("#lines p.lab").length);return;}P.sessionStorage.round="1";'
             'const b=Uint8Array.from(atob("' + _b64.b64encode(_png).decode() + '"),c=>c.charCodeAt(0));'
             'const dt=new DataTransfer();dt.items.add(new File([b],"p.png",{type:"image/png"}));'
             'box.dispatchEvent(new ClipboardEvent("paste",{clipboardData:dt,bubbles:true,cancelable:true}));'
@@ -416,8 +439,9 @@ try:
                 print(f'skip the browser paste check: chromium did not finish in 40s: {_pings}')
             else:
                 check(_pings[0].get('chips') == '1', f'a pasted picture shows as a chip: {_pings}')
-                check(any('pictures attached' in x['text'] for x in _pc.lines if x['who'] == 'person'),
+                check(any(x.get('pictures') for x in _pc.lines if x['who'] == 'person'),
                       'Send carries the pasted picture to the lab')
+                check(_pings[1].get('img') == '1', f'the sent picture shows inline in the chat: {_pings}')
                 check(_pings[1].get('draft') == 'half written', f'the typed draft comes back after a reload: {_pings}')
         finally:
             _br.terminate()
