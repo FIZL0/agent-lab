@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: the lab chat's Changes box says what each change does and shows its diff (F33)
 - Changed: README recommends the self-updating install (D3)
 - Fixed: a one-file --page page now shows the chat agent's edits (T25)
 - Added: the side chat's Terminal button shows the chat's agent session in a ttyd terminal (F27c)
