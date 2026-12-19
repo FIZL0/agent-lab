@@ -35,12 +35,22 @@ def check(ok, what, detail=None):
 
 # What the lab chat page shows: the chat rows, which one is marked open, the frame's page source and the chat lines.
 SEEN_JS = """JSON.stringify((function () {
-  var rows = [].slice.call(document.querySelectorAll('#chatrows button')), d = document.getElementById('f').contentDocument;
-  return {rows: rows.length, open: rows.findIndex(function (b) { return b.classList.contains('on'); }),
+  var rows = [].slice.call(document.querySelectorAll('#chatrows button.thread')), d = document.getElementById('f').contentDocument;
+  return {rows: rows.length, open: rows.findIndex(function (b) { return b.getAttribute('aria-selected') === 'true'; }),
           frame: d ? new XMLSerializer().serializeToString(d) : '',  /* the fake agent's comment is after </html> */
           lines: document.getElementById('lines').innerText};
 })())"""
-ROW_JS = "document.querySelectorAll('#chatrows button')[%d].click()"
+ROW_JS = "document.querySelectorAll('#chatrows button.thread')[%d].click()"
+# F32: the tabs' names, whether the strip is minimized, and the box's words
+TABS_JS = """JSON.stringify({names: [].map.call(document.querySelectorAll('#chatrows button.thread'),
+  function (b) { return b.innerText; }), min: document.getElementById('chats').classList.contains('min'),
+  shown: document.getElementById('chatrows').offsetHeight > 0, box: document.getElementById('text').value})"""
+# Rename the first tab to "Red one" as a person does: the ✎ button, the words, Enter
+RENAME_JS = """(function () { document.querySelectorAll('#chatrows button.ren')[0].click();
+  var i = document.querySelector('#chatrows input'); i.value = 'Red one';
+  i.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); })()"""
+TYPE_JS = """(function () { var b = document.getElementById('text'); b.value = %s;
+  b.dispatchEvent(new Event('input', {bubbles: true})); })()"""
 # Logs each POST the page sends and how it ended: now and then the browser fails one with "Failed to fetch" (a
 # kept-alive connection closed under it), which the list sends again; the log says so when a check fails.
 LOG_POSTS_JS = """window.labPosts = []; (function (sent) { post = function (u, b) {
@@ -160,6 +170,24 @@ try:
               'make it red' in git('log', '-1', '--format=%s', cwd=one.worktree),
               "Keep it keeps the open chat's change on its own branch")
 
+        # F32: rename and remove, through the list's routes
+        check(call(f'{base}/lab/chats/rename{q}', {'id': second, 'title': '  Blue   one '})[0] == 200 and
+              json.loads(call(f'{base}/lab/chats{q}')[1])[1]['name'] == 'Blue one',
+              'rename gives a chat the name the person typed')
+        call(f'{base}/lab/chats/rename{q}', {'id': second, 'title': ''})
+        check(json.loads(call(f'{base}/lab/chats{q}')[1])[1]['name'] == 'make it blue',
+              'an empty name goes back to the first thing said in it')
+        check(call(f'{base}/lab/chats/rename{q}', {'id': 'nope', 'title': 'x'})[0] == 404 and
+              call(f'{base}/lab/chats/remove{q}', {'id': 'nope'})[0] == 404, 'rename or remove a chat not there: 404')
+        check(call(f'{base}/lab/chats/remove{q}')[0] == 405, 'remove is POST only')
+        spare = chats.new()
+        spare.say('make it pink', wait=True)
+        check(call(f'{base}/lab/chats/remove{q}', {'id': spare.id})[0] == 200 and chats.get(spare.id) is None and
+              chats.open is not None and chats.open.id == three.id,
+              'removing the open chat takes it off the list and opens the one beside it')
+        check(spare.worktree is not None and spare.worktree.is_dir(), "a removed chat's worktree stays on disk")
+        chats.switch(first)
+
         # --- in a headless browser: clicking a chat row and + Chat switches the page in the frame and the lines
         exe = browser()
         if not exe:
@@ -206,6 +234,33 @@ try:
                     check(shows(4, ['make it red'], ['make it blue'], ['make it red'], ['make it blue']),
                           'browser: clicking the first chat brings its page and lines back', (seen(), posts()))
                     failed = sum('failed' in str(x) for x in json.loads(posts() or '[]'))
+
+                    # F32: rename, minimize and a draft survive a reload; each chat keeps its own draft; remove
+                    def tabs():
+                        got = pipe.call('Runtime.evaluate', returnByValue=True, expression=TABS_JS)['result']
+                        return json.loads(got.get('value') or '{}')
+                    click(TYPE_JS % json.dumps('half a thought'))
+                    click(RENAME_JS)
+                    check(until(lambda: (tabs().get('names') or [''])[0] == 'Red one'),
+                          'browser: ✎ and Enter rename the tab', tabs())
+                    click("document.getElementById('chatmin').click()")
+                    check(tabs().get('min') and not tabs().get('shown'), 'browser: ▾ minimizes the tab strip', tabs())
+                    pipe.load(f'{base}/lab/chat{q}')
+                    check(until(lambda: tabs().get('names', [''])[:1] == ['Red one'] and tabs().get('min') and
+                                tabs().get('box') == 'half a thought'),
+                          'browser: after a reload the name, the minimized strip and the draft are kept', tabs())
+                    click("document.getElementById('chatmin').click()")
+                    check(until(lambda: tabs().get('shown') and not tabs().get('min')),
+                          'browser: ▾ again shows the tabs', tabs())
+                    click(ROW_JS % 1)
+                    check(until(lambda: seen().get('open') == 1 and tabs().get('box') == ''),
+                          'browser: another chat has its own (empty) draft', tabs())
+                    click(ROW_JS % 0)
+                    check(until(lambda: seen().get('open') == 0 and tabs().get('box') == 'half a thought'),
+                          "browser: the first chat's draft comes back when it opens again", tabs())
+                    click("document.querySelectorAll('#chatrows button.del')[3].click()")
+                    check(until(lambda: len(tabs().get('names') or []) == 3 and seen().get('open') == 0),
+                          'browser: × removes a chat that is not open, and the open one stays', tabs())
                     print(f'note: {failed} POST(s) failed in the browser and were sent again' if failed else
                           'note: no POST failed in the browser')
                 finally:
