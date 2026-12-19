@@ -116,6 +116,47 @@ def git(*args, cwd: Path, check: bool = True) -> str:
     return subprocess.run(['git', *args], cwd=cwd, check=check, capture_output=True, text=True).stdout
 
 
+_SHOWN = re.compile(r'<(button|a|h[1-6]|label|p|li|option|summary|th|td|span|div|section)\b[^>]*>\s*([^<>]{1,40}?)\s*<', re.I)
+_WHAT = {'a': 'link', 'h1': 'heading', 'h2': 'heading', 'h3': 'heading', 'h4': 'heading', 'h5': 'heading', 'h6': 'heading',
+         'p': 'text', 'li': 'list item', 'option': 'choice', 'summary': 'heading', 'th': 'cell', 'td': 'cell',
+         'span': 'text', 'div': 'text', 'section': 'part'}
+
+
+def change_summary(kind: str, diff: str) -> str:
+    """F33: one plain line of what a change does on the page, read from its diff (e.g. 'Removed the Tap button')."""
+    if kind == 'new':
+        return 'Added a new file'
+    if kind == 'removed':
+        return 'Removed this file'
+    gone, came = {}, {}
+    minus = plus = 0
+    styled = False
+    for ln in diff.splitlines():
+        if ln.startswith(('---', '+++')) or not ln[:1] in '+-':
+            continue
+        plus += ln[0] == '+'
+        minus += ln[0] == '-'
+        if re.search(r'[{;]\s*$|^\s*[-+]?\s*[\w-]+\s*:\s*[^:]+;', ln[1:]) and '<' not in ln:
+            styled = True
+        for tag, text in _SHOWN.findall(ln[1:]):
+            (came if ln[0] == '+' else gone)[text.strip()] = _WHAT.get(tag.lower(), tag.lower())
+    said = []
+    lost, new = [t for t in gone if t not in came], [t for t in came if t not in gone]
+    if len(lost) == 1 and len(new) == 1 and gone[lost[0]] == came[new[0]]:
+        said.append(f'Changed the {lost[0]} {gone[lost[0]]} to {new[0]}')
+        lost = new = []
+    for text in lost[:2]:
+        said.append(f'Removed the {text} {gone[text]}')
+    for text in new[:2]:
+        said.append(f'Added the {text} {came[text]}')
+    if not said and styled:
+        said.append('Changed the look')
+    if not said:
+        n = max(plus, minus)
+        said.append(f'Changed {n} line{"s" if n != 1 else ""}' if n else 'Changed the file')
+    return '; '.join(said[:3])
+
+
 def project_root(adapter: Adapter) -> Path:
     """The project's git checkout: the adapter's chat_root(), else the checkout holding its page_dir."""
     if hasattr(adapter, 'chat_root'):
@@ -297,7 +338,10 @@ class Chat:
                 continue
             kind = {'A': 'new', 'D': 'removed'}.get(st[:1], 'changed')
             word = {'new': 'New file', 'removed': 'Removed file', 'changed': 'Changed file'}[kind]
-            got.append({'path': path, 'kind': kind, 'name': f'{word}: {Path(path).name} (in {Path(path).parent.as_posix()})'})
+            diff = git('diff', '--cached', '--no-renames', '--', path, cwd=self.worktree, check=False)
+            got.append({'path': path, 'kind': kind, 'name': f'{word}: {Path(path).name} (in {Path(path).parent.as_posix()})',
+                        'summary': change_summary(kind, diff), 'file': f'{Path(path).name} (in {Path(path).parent.as_posix()})',
+                        'diff': diff[:20000]})
         return got
 
     def remove(self, path: str = '') -> dict:

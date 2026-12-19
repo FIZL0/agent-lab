@@ -44,7 +44,7 @@ body.chatting>div#lab{margin-right:360px}
 #chat.terming #lines,#chat.terming #say{display:none}
 #changes{margin:0 var(--s2);padding:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);max-height:30vh;overflow:auto}#changes[hidden]{display:none}
 #changes .row{display:flex;gap:var(--s2);align-items:center}#changes .gap{flex:1}
-#items{list-style:none;margin:var(--s1) 0 0;padding:0}#items li{display:flex;gap:var(--s2);align-items:center;padding:var(--s1) 0;font-size:var(--fs-m)}#items li span{flex:1;overflow-wrap:anywhere}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
+#items{list-style:none;margin:var(--s1) 0 0;padding:0}#items li{display:flex;gap:var(--s2);align-items:center;padding:var(--s1) 0;font-size:var(--fs-m)}#items li span{flex:1;overflow-wrap:anywhere}#items small{color:var(--muted,#777);font-size:var(--fs-s,.8em)}#items details{font-size:var(--fs-s,.8em)}#items pre{margin:var(--s1) 0 0;max-height:20vh;overflow:auto;white-space:pre-wrap;font-family:monospace}#items pre .add{background:rgba(46,160,67,.18)}#items pre .del{background:rgba(248,81,73,.18)}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
 @media (max-width:759px){#chat{width:100%;border-left:0}body.chatting>div#lab{margin-right:0}}</style><script>
 let tapping=false;const fr=document.getElementById('f'),side=document.getElementById('chat');
 function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
@@ -123,7 +123,11 @@ document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
 const itemsEl=document.getElementById('items'),changesEl=document.getElementById('changes');let seenItems='';
 async function items(){let l=[];try{l=await (await post('/lab/chat/items',{})).json();}catch(e){return;}
  const k=JSON.stringify(l);if(k===seenItems)return;seenItems=k;changesEl.hidden=!l.length;
- itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.name;
+ itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.summary||x.name;
+  const fn=document.createElement('small');fn.textContent=x.file||'';s.append(document.createElement('br'),fn);
+  const d=document.createElement('details'),sm=document.createElement('summary'),pre=document.createElement('pre');sm.textContent='Show the change';
+  for(const ln of (x.diff||'').split('\n')){const r=document.createElement('div');r.textContent=ln;if(ln[0]==='+'&&!ln.startsWith('+++'))r.className='add';else if(ln[0]==='-'&&!ln.startsWith('---'))r.className='del';pre.append(r);}
+  d.append(sm,pre);s.append(d);
   const kb=document.createElement('button'),rb=document.createElement('button');kb.type=rb.type='button';kb.textContent='Keep';rb.textContent='Remove';
   kb.setAttribute('aria-label','Keep '+x.name);rb.setAttribute('aria-label','Remove '+x.name);
   kb.onclick=()=>post('/lab/chat/keep',{only:[x.path]}).then(items);rb.onclick=()=>post('/lab/chat/remove',{path:x.path}).then(items);

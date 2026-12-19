@@ -514,6 +514,15 @@ try:
     _kinds = {i['path']: i['kind'] for i in _it}
     check(_kinds == {'pg/index.html': 'changed', 'pg/new.css': 'new', 'pg/a.css': 'removed'}, f'the list names each item: {_it}')
     check(all(i['name'].startswith(('New file: ', 'Changed file: ', 'Removed file: ')) for i in _it), 'each item in plain words')
+    _sum = {i['path']: i['summary'] for i in _it}
+    check(_sum == {'pg/index.html': 'Changed the hi text to blue', 'pg/new.css': 'Added a new file',
+                   'pg/a.css': 'Removed this file'}, f'F33: each item says what changed: {_sum}')
+    check(all(i['file'] and i['path'] in i['diff'] for i in _it) and
+          any('+<p>blue</p>' in i['diff'] for i in _it), 'F33: each item carries its diff to open')
+    check(C.change_summary('changed', '-<button>Tap</button>\n') == 'Removed the Tap button', 'F33: a removed button by name')
+    _html = (Path(C.__file__).parent / 'chat.html').read_text()
+    check('x.summary' in _html and '<details' not in _html and "createElement('details')" in _html,
+          'F33: the Changes box shows the summary, the file small, and a diff to open')
     _k = _post('/lab/chat/keep', {'only': ['pg/new.css']})
     check(_k['ok'] and _k['files'] == ['pg/new.css'], f'Keep one keeps only that file: {_k}')
     check('pg/new.css' in git('show', '--name-only', 'HEAD', cwd=_ct) and
