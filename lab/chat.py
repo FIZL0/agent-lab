@@ -135,6 +135,7 @@ class Chat:
         self.lock = threading.Lock()
         self.busy = False
         self.waiting: list[str] = []
+        self.queued: list[dict] = []  # the person's lines not yet given to the agent
         self.agent = list(agent) if agent is not None else AGENT
         self.worktree = Path(worktree) if worktree else None
         self.branch = ''
@@ -230,18 +231,21 @@ class Chat:
         return out
 
     def say(self, said: str, wait: bool = False, pictures=None) -> None:
+        # F31: as a run page chat: the pictures are shown in the message (served from
+        # /lab/chat/picture/<name>), and a message sent while the agent works is marked queued until its turn starts
         files = self.save_pictures(pictures)
+        line = {'who': 'person', 'text': said, 'at': int(time.time())}
         if files:
-            names = ', '.join(Path(f).name for f in files)
-            said = (said + '\n' if said else '') + f'(pictures attached: {names})'
-            with self.lock:
-                self.taps.extend(f'A picture the person attached (read it): {f}' for f in files)
-        self.add('person', said)
+            line['pictures'] = [Path(f).name for f in files]
         with self.lock:
+            self.taps.extend(f'A picture the person attached (read it): {f}' for f in files)
+            if files and not said.strip():
+                said = '(see the attached pictures)'
+            self.lines.append(line)
             self.waiting.append(said)
+            self.queued.append(line)
             if self.busy:
-                self.lines.append({'who': 'lab', 'text': 'The agent is still at work; this goes with the next turn.',
-                                   'at': int(time.time())})
+                line['queued'] = True
                 return
             self.busy = True
 
@@ -251,6 +255,9 @@ class Chat:
                     asks, taps = self.waiting[:], self.taps[:]
                     self.waiting.clear()
                     del self.taps[:len(taps)]
+                    for ln in self.queued:  # their turn starts: no longer queued
+                        ln.pop('queued', None)
+                    self.queued.clear()
                     if not asks:
                         self.busy = False
                         return
@@ -258,7 +265,10 @@ class Chat:
                     wt = self.make_worktree()
                     r = subprocess.run(self.agent + [self.prompt('\n'.join(asks), taps)], cwd=wt, env=agent_env(),
                                        capture_output=True, text=True, timeout=1800)
-                    self.add('agent', (r.stdout or r.stderr or '(no answer)').strip())
+                    out = (r.stdout or '').strip()
+                    if r.returncode and (r.stderr or '').strip():  # a failed turn says why, beside what it said
+                        out = (out + '\n\n' if out else '') + r.stderr.strip()[-2000:]
+                    self.add('agent', out or '(no answer)')
                 except Exception as e:  # shown in the chat, the lab goes on
                     self.add('lab', f'The agent did not run: {e}')
 
@@ -445,6 +455,13 @@ class ChatAdapter(Adapter):
         if method == 'GET' and path == '/lab/chat/lines':
             with chat.lock:
                 return Answer.of_json(list(chat.lines))
+        if method == 'GET' and path.startswith('/lab/chat/picture/'):
+            name = path.rsplit('/', 1)[1]
+            f = chat.place() / 'pictures' / name
+            kind = {'png': 'png', 'jpg': 'jpeg', 'gif': 'gif', 'webp': 'webp'}.get(name.rsplit('.', 1)[-1])
+            if not re.fullmatch(r'[\w.-]+', name) or not kind or not f.is_file():
+                return Answer.of_json({'error': 'no such picture'}, 404)
+            return Answer(200, f'image/{kind}', f.read_bytes())
         if path.startswith('/lab/chat/'):
             if method != 'POST':
                 return Answer.of_json({'error': 'POST only'}, 405)

@@ -25,7 +25,10 @@ body.chatting>div#lab{margin-right:360px}
 #lines .agent{font-family:var(--sans);white-space:normal;max-width:92%;align-self:flex-start;background:var(--surface);padding:var(--s2) var(--s3);border-radius:var(--r-l)}
 #lines .agent>:first-child{margin-top:0}#lines .agent>:last-child{margin-bottom:0}#lines .agent p,#lines .agent ul,#lines .agent ol,#lines .agent pre{margin:0 0 var(--s2)}#lines .agent ul,#lines .agent ol{padding-left:1.3em}
 #lines .agent code{font:var(--fs-m) var(--mono)}#lines .agent pre{overflow:auto;background:var(--bg);padding:var(--s2);border-radius:var(--r-s)}#lines .agent a{color:var(--accent)}#lines .agent h1,#lines .agent h2,#lines .agent h3{font:600 var(--fs-b) var(--sans);margin:0 0 var(--s1)}
-#lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
+#lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}
+#lines div.person{white-space:pre-wrap;overflow-wrap:anywhere}#lines .person .pics{display:flex;gap:var(--s1);flex-wrap:wrap;margin-top:var(--s1)}
+#lines .person .pics img{max-width:140px;max-height:140px;border-radius:var(--r-m);border:1px solid var(--line2);display:block}
+#lines .person.queued{opacity:.7;border:1px dashed var(--line2)}#lines .qtag{display:block;color:var(--muted);font-size:var(--fs-m);margin-top:var(--s1)}#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
 #lines .agent table{border-collapse:collapse;font-size:var(--fs-m)}#lines .agent .explaintab{overflow:auto;margin:0 0 var(--s2)}#lines .agent th,#lines .agent td{border:1px solid var(--line2);padding:var(--s1) var(--s2);text-align:left}
 #chatstate{margin:0;color:var(--muted);font-size:var(--fs-m)}#chatstate.bad{color:var(--bad,#b3261e)}
 #say textarea{display:block;width:100%;box-sizing:border-box;resize:none;font:var(--fs-b)/1.4 var(--mono);color:var(--fg);background:none;border:0;outline:0;padding:var(--s1) var(--s2)}
@@ -178,13 +181,21 @@ function explainHTML(blocks){
   shut();return h;
 }
 const md=s=>explainHTML(explainBlocks(s));
-let seenLines=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
- answers=l.filter(x=>(x.who==='agent'||x.who==='lab')&&!/still at work/.test(x.text)).length;
+let seenLines=-1,seenKey='';async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
+ const k=l.map(x=>x.queued?1:0).join('');
+ answers=l.filter(x=>x.who==='agent'||x.who==='lab').length;
  if(offline){offline=false;stateSay(working?'Working…':'');}
  if(working&&answers>waitFrom){working=false;stateSay('');}
- if(l.length!==seenLines){seenLines=l.length;
+ if(l.length!==seenLines||k!==seenKey){seenLines=l.length;seenKey=k;
  const out=document.getElementById('lines');out.replaceChildren(...l.map(x=>{const p=document.createElement('p');
  if(x.who==='agent'){const d=document.createElement('div');d.className='agent';d.innerHTML=md(x.text);return d;}
+ if(x.who==='person'&&(x.pictures||x.queued)){const d=document.createElement('div');d.className='person'+(x.queued?' queued':'');
+  if(x.text){const t=document.createElement('p');t.textContent=x.text;d.append(t);}
+  if(x.pictures&&x.pictures.length){const g=document.createElement('div');g.className='pics';
+   g.append(...x.pictures.map((n,i)=>{const a=document.createElement('a'),im=document.createElement('img');a.href=im.src='/lab/chat/picture/'+encodeURIComponent(n);
+    a.target='_blank';im.alt='Picture '+(i+1);im.loading='lazy';a.append(im);return a;}));d.append(g);}
+  if(x.queued){const q=document.createElement('span');q.className='qtag';q.textContent='Queued: goes with the next turn';d.append(q);}
+  return d;}
  p.className=x.who;p.textContent=x.text;return p;}),state);
  out.scrollTop=out.scrollHeight;}}catch(e){offline=true;
  stateSay('The lab is not connected: start it again (python3 -m lab.chat) and this panel picks it up.',true);}
