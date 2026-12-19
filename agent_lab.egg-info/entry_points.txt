@@ -1,0 +1,2 @@
+[console_scripts]
+agent-lab = lab.__main__:cli

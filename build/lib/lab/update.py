@@ -1,0 +1,120 @@
+"""The lab updates itself to new releases (F26), as a run auto-upgrades.
+
+On start and then every hour, it reads the newest release tag (vX.Y.Z) of the lab's repository. When that is newer
+than the installed version and the lab is idle (no chat reply in progress), it upgrades the installed copy and
+starts again with the same command. A lab run from a checkout (not installed) is left alone: B11 restarts it when its
+code changes. Off with --no-update, or the environment variable AGENT_LAB_NO_UPDATE set to anything but 0/empty.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import threading
+from typing import Callable
+
+REPO = 'https://github.com/FIZL0/agent-lab'
+HOURLY = 3600.0
+IDLE_RETRY = 30.0  # a newer release waits for the chat replies in progress: look again this often
+TAG = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)$')
+
+
+def parse(version: str) -> tuple[int, int, int] | None:
+    m = TAG.match(version.strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def off(env=None) -> bool:
+    return (env if env is not None else os.environ).get('AGENT_LAB_NO_UPDATE', '') not in ('', '0')
+
+
+def installed_version() -> str | None:
+    """The installed agent-lab's version, or None when the lab runs from a checkout."""
+    if 'site-packages' not in os.path.abspath(__file__).split(os.sep):  # a checkout (or an editable install)
+        return None
+    try:
+        from importlib import metadata
+        return metadata.version('agent-lab')
+    except Exception:
+        return None
+
+
+def latest_tag(repo: str = REPO) -> str | None:
+    """The newest vX.Y.Z tag of the repository, read with git ls-remote; None when it cannot be read."""
+    try:
+        out = subprocess.run(['git', 'ls-remote', '--tags', '--refs', repo], capture_output=True, text=True,
+                             timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    tags = [line.rsplit('refs/tags/', 1)[-1] for line in out.splitlines() if 'refs/tags/' in line]
+    tags = [t for t in tags if parse(t)]
+    return max(tags, key=parse) if tags else None
+
+
+def pip_upgrade(tag: str, repo: str = REPO) -> bool:
+    """Install that release over the running copy, with the pip of the Python the lab runs on (pipx's or uv's venv)."""
+    try:
+        r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--upgrade',
+                            f'agent-lab @ git+{repo}@{tag}'], capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'lab: update to {tag} failed: {e}', file=sys.stderr, flush=True)
+        return False
+    if r.returncode:
+        print(f'lab: update to {tag} failed: {(r.stderr or r.stdout).strip()[-300:]}', file=sys.stderr, flush=True)
+    return r.returncode == 0
+
+
+def restart() -> None:
+    os.execv(sys.executable, [sys.executable] + sys.orig_argv[1:])
+
+
+class Updater:
+    """Checks for a newer release and upgrades when idle. Every outside step can be swapped (the test fakes them)."""
+
+    def __init__(self, busy: Callable[[], bool] = lambda: False, current: Callable[[], str | None] = installed_version,
+                 latest: Callable[[], str | None] = latest_tag, upgrade: Callable[[str], bool] = pip_upgrade,
+                 restart: Callable[[], None] = restart, before_restart: Callable[[], None] = lambda: None,
+                 every: float = HOURLY, idle_retry: float = IDLE_RETRY):
+        self.busy, self.current, self.latest = busy, current, latest
+        self.upgrade, self.restart, self.before_restart = upgrade, restart, before_restart
+        self.every, self.idle_retry = every, idle_retry
+        self.stopped = threading.Event()
+        self.waiting = None  # a newer tag held back while the lab is busy
+
+    def newer(self) -> str | None:
+        cur = self.current()
+        if not cur or not parse(cur):
+            return None
+        tag = self.latest()
+        return tag if tag and parse(tag) > parse(cur) else None
+
+    def step(self) -> str:
+        """One check: 'none' (up to date or unknown), 'busy' (newer, held back), 'failed', or 'restarted'."""
+        tag = self.newer() or self.waiting
+        if not tag:
+            return 'none'
+        if self.busy():
+            self.waiting = tag
+            return 'busy'
+        self.waiting = None
+        print(f'lab: updating to {tag}', flush=True)
+        if not self.upgrade(tag):
+            return 'failed'
+        self.before_restart()
+        self.restart()
+        return 'restarted'
+
+    def run(self) -> None:
+        while not self.stopped.is_set():
+            try:
+                result = self.step()
+            except Exception as e:  # a check that fails is tried again next hour, the lab goes on
+                print(f'lab: update check failed: {e}', file=sys.stderr, flush=True)
+                result = 'none'
+            if self.stopped.wait(self.idle_retry if result == 'busy' else self.every):
+                return
+
+    def start(self) -> 'Updater':
+        threading.Thread(target=self.run, name='lab-update', daemon=True).start()
+        return self
