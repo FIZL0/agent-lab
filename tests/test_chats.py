@@ -113,6 +113,11 @@ try:
         check(page.index('id="chats"') < page.index('id="lines"') and page.count('<aside id="chat"') == 1,
               'the list sits in the one chat sidebar, which is the lab chat as it was')
         q = f'?t={T}'
+        status, _ = call(f'{base}/lab/view/screen{q}', {'width': 390, 'height': 700, 'path': '/'})
+        got = call(f'{base}/lab/view/screen{q}')
+        check(status == 200 and got[0] == 200 and json.loads(got[1]).get('width') == 390,
+              "the chats mode serves the person's screen (/lab/view/screen) for python3 -m lab.view", got)
+        check('/lab/view.js' in page, 'the chats page tells the lab its frame (view.js)')
         listing = json.loads(call(f'{base}/lab/chats{q}')[1])
         check(len(listing) == 1 and listing[0]['open'] and listing[0]['name'] == 'New chat',
               'the lab starts with one open chat, named New chat')
