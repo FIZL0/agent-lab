@@ -25,7 +25,10 @@ body.chatting>div#lab{margin-right:360px}
 #lines .agent{font-family:var(--sans);white-space:normal;max-width:92%;align-self:flex-start;background:var(--surface);padding:var(--s2) var(--s3);border-radius:var(--r-l)}
 #lines .agent>:first-child{margin-top:0}#lines .agent>:last-child{margin-bottom:0}#lines .agent p,#lines .agent ul,#lines .agent ol,#lines .agent pre{margin:0 0 var(--s2)}#lines .agent ul,#lines .agent ol{padding-left:1.3em}
 #lines .agent code{font:var(--fs-m) var(--mono)}#lines .agent pre{overflow:auto;background:var(--bg);padding:var(--s2);border-radius:var(--r-s)}#lines .agent a{color:var(--accent)}#lines .agent h1,#lines .agent h2,#lines .agent h3{font:600 var(--fs-b) var(--sans);margin:0 0 var(--s1)}
-#lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
+#lines .tap,#lines .lab{color:var(--muted);font-size:var(--fs-m)}
+#lines div.person{white-space:pre-wrap;overflow-wrap:anywhere}#lines .person .pics{display:flex;gap:var(--s1);flex-wrap:wrap;margin-top:var(--s1)}
+#lines .person .pics img{max-width:140px;max-height:140px;border-radius:var(--r-m);border:1px solid var(--line2);display:block}
+#lines .person.queued{opacity:.7;border:1px dashed var(--line2)}#lines .qtag{display:block;color:var(--muted);font-size:var(--fs-m);margin-top:var(--s1)}#say{margin:var(--s2);padding:var(--s2);background:var(--surface);border:1px solid var(--line2);border-radius:var(--r-xl)}
 #lines .agent table{border-collapse:collapse;font-size:var(--fs-m)}#lines .agent .explaintab{overflow:auto;margin:0 0 var(--s2)}#lines .agent th,#lines .agent td{border:1px solid var(--line2);padding:var(--s1) var(--s2);text-align:left}
 #chatstate{margin:0;color:var(--muted);font-size:var(--fs-m)}#chatstate.bad{color:var(--bad,#b3261e)}
 #say textarea{display:block;width:100%;box-sizing:border-box;resize:none;font:var(--fs-b)/1.4 var(--mono);color:var(--fg);background:none;border:0;outline:0;padding:var(--s1) var(--s2)}
@@ -41,7 +44,7 @@ body.chatting>div#lab{margin-right:360px}
 #chat.terming #lines,#chat.terming #say{display:none}
 #changes{margin:0 var(--s2);padding:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);max-height:30vh;overflow:auto}#changes[hidden]{display:none}
 #changes .row{display:flex;gap:var(--s2);align-items:center}#changes .gap{flex:1}
-#items{list-style:none;margin:var(--s1) 0 0;padding:0}#items li{display:flex;gap:var(--s2);align-items:center;padding:var(--s1) 0;font-size:var(--fs-m)}#items li span{flex:1;overflow-wrap:anywhere}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
+#items{list-style:none;margin:var(--s1) 0 0;padding:0}#items li{display:flex;gap:var(--s2);align-items:center;padding:var(--s1) 0;font-size:var(--fs-m)}#items li span{flex:1;overflow-wrap:anywhere}#items small{color:var(--muted,#777);font-size:var(--fs-s,.8em)}#items details{font-size:var(--fs-s,.8em)}#items pre{margin:var(--s1) 0 0;max-height:20vh;overflow:auto;white-space:pre-wrap;font-family:monospace}#items pre .add{background:rgba(46,160,67,.18)}#items pre .del{background:rgba(248,81,73,.18)}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
 @media (max-width:759px){#chat{width:100%;border-left:0}body.chatting>div#lab{margin-right:0}}</style><script>
 let tapping=false;const fr=document.getElementById('f'),side=document.getElementById('chat');
 function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
@@ -120,7 +123,11 @@ document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
 const itemsEl=document.getElementById('items'),changesEl=document.getElementById('changes');let seenItems='';
 async function items(){let l=[];try{l=await (await post('/lab/chat/items',{})).json();}catch(e){return;}
  const k=JSON.stringify(l);if(k===seenItems)return;seenItems=k;changesEl.hidden=!l.length;
- itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.name;
+ itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.summary||x.name;
+  const fn=document.createElement('small');fn.textContent=x.file||'';s.append(document.createElement('br'),fn);
+  const d=document.createElement('details'),sm=document.createElement('summary'),pre=document.createElement('pre');sm.textContent='Show the change';
+  for(const ln of (x.diff||'').split('\n')){const r=document.createElement('div');r.textContent=ln;if(ln[0]==='+'&&!ln.startsWith('+++'))r.className='add';else if(ln[0]==='-'&&!ln.startsWith('---'))r.className='del';pre.append(r);}
+  d.append(sm,pre);s.append(d);
   const kb=document.createElement('button'),rb=document.createElement('button');kb.type=rb.type='button';kb.textContent='Keep';rb.textContent='Remove';
   kb.setAttribute('aria-label','Keep '+x.name);rb.setAttribute('aria-label','Remove '+x.name);
   kb.onclick=()=>post('/lab/chat/keep',{only:[x.path]}).then(items);rb.onclick=()=>post('/lab/chat/remove',{path:x.path}).then(items);
@@ -178,13 +185,21 @@ function explainHTML(blocks){
   shut();return h;
 }
 const md=s=>explainHTML(explainBlocks(s));
-let seenLines=-1;async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
- answers=l.filter(x=>(x.who==='agent'||x.who==='lab')&&!/still at work/.test(x.text)).length;
+let seenLines=-1,seenKey='';async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
+ const k=l.map(x=>x.queued?1:0).join('');
+ answers=l.filter(x=>x.who==='agent'||x.who==='lab').length;
  if(offline){offline=false;stateSay(working?'Working…':'');}
  if(working&&answers>waitFrom){working=false;stateSay('');}
- if(l.length!==seenLines){seenLines=l.length;
+ if(l.length!==seenLines||k!==seenKey){seenLines=l.length;seenKey=k;
  const out=document.getElementById('lines');out.replaceChildren(...l.map(x=>{const p=document.createElement('p');
  if(x.who==='agent'){const d=document.createElement('div');d.className='agent';d.innerHTML=md(x.text);return d;}
+ if(x.who==='person'&&(x.pictures||x.queued)){const d=document.createElement('div');d.className='person'+(x.queued?' queued':'');
+  if(x.text){const t=document.createElement('p');t.textContent=x.text;d.append(t);}
+  if(x.pictures&&x.pictures.length){const g=document.createElement('div');g.className='pics';
+   g.append(...x.pictures.map((n,i)=>{const a=document.createElement('a'),im=document.createElement('img');a.href=im.src='/lab/chat/picture/'+encodeURIComponent(n);
+    a.target='_blank';im.alt='Picture '+(i+1);im.loading='lazy';a.append(im);return a;}));d.append(g);}
+  if(x.queued){const q=document.createElement('span');q.className='qtag';q.textContent='Queued: goes with the next turn';d.append(q);}
+  return d;}
  p.className=x.who;p.textContent=x.text;return p;}),state);
  out.scrollTop=out.scrollHeight;}}catch(e){offline=true;
  stateSay('The lab is not connected: start it again (python3 -m lab.chat) and this panel picks it up.',true);}

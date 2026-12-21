@@ -17,6 +17,9 @@ Routes, beside the lab chat's own (/lab/chat/lines, /tap, /say, /keep go to the 
 - GET /lab/chats: the chat list, [{id, name, open, busy, branch}];
 - POST /lab/chats/new: a new chat, opened;
 - POST /lab/chats/open {"id": ...}: open that chat;
+- POST /lab/chats/rename {"id": ..., "title": ...}: name that chat (an empty title: named by what was said first);
+- POST /lab/chats/remove {"id": ...}: take that chat off the list (its worktree and branch stay);
+  minimizing the tab strip and each chat's unsent draft are kept by the page itself (localStorage), as on the run page;
 - the variations' routes (/lab/chat/variations, /lab/chat/variations/more|show|keep, /lab/chat/variation/<name>/...)
   answer for the open chat.
 """
@@ -39,6 +42,7 @@ from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
 CHATS_HTML = Path(__file__).resolve().parent / 'chats.html'
 NAME_LEN = 40  # a chat's name: the first words the person said in it, at most this long
+TITLE_LEN = 80  # a name the person gave a chat (Rename), at most this long, as the run page's
 
 
 class ListedChat(lab_chat.Chat):
@@ -49,6 +53,7 @@ class ListedChat(lab_chat.Chat):
         self.id = cid
         super().__init__(chats.adapter, root=chats.root, **kw)
         self.variations = lab_variations.Variations(self)
+        self.title = ''  # the name the person gave it (Rename); empty: named by the first thing said in it
 
     def shown(self) -> Path:
         """The checkout the lab shows for this chat: the variation it shows, its worktree, or the project checkout."""
@@ -62,6 +67,8 @@ class ListedChat(lab_chat.Chat):
 
     @property
     def name(self) -> str:
+        if self.title:
+            return self.title
         with self.lock:
             said = next((ln['text'] for ln in self.lines if ln['who'] == 'person'), '')
         said = ' '.join(said.split())
@@ -135,6 +142,31 @@ class Chats:
                 self.show(chat.shown())
         return chat
 
+    def rename(self, cid: str, title: str) -> ListedChat | None:
+        """Give that chat a name of its own; an empty name goes back to the first thing said in it."""
+        chat = self.get(cid)
+        if chat is not None:
+            chat.title = ' '.join(str(title).split())[:TITLE_LEN]
+        return chat
+
+    def remove(self, cid: str) -> ListedChat | None:
+        """Take that chat off the list. Its lab worktree and branch stay on disk, so nothing kept is lost. The open
+        chat removed: the one beside it opens; the last one removed: a new chat opens."""
+        with self.showing:
+            with self.lock:
+                chat = next((c for c in self.chats if c.id == cid), None)
+                if chat is None:
+                    return None
+                at = self.chats.index(chat)
+                self.chats.remove(chat)
+                rest = list(self.chats)
+            if self.open is chat:
+                if rest:
+                    self.switch(rest[min(at, len(rest) - 1)].id)
+                else:
+                    self.new()
+        return chat
+
     def listing(self) -> list[dict]:
         with self.lock:
             chats, open_ = list(self.chats), self.open
@@ -178,7 +210,7 @@ class ChatsAdapter(Adapter):
                                   type='text/html; charset=utf-8')
         if method == 'GET' and path == '/lab/chats':
             return Answer.of_json(chats.listing())
-        if path in ('/lab/chats/new', '/lab/chats/open'):
+        if path in ('/lab/chats/new', '/lab/chats/open', '/lab/chats/rename', '/lab/chats/remove'):
             if method != 'POST':
                 return Answer.of_json({'error': 'POST only'}, 405)
             if path == '/lab/chats/new':
@@ -187,8 +219,15 @@ class ChatsAdapter(Adapter):
                 body = request.json() or {}
             except ValueError:
                 return Answer.of_json({'error': 'not JSON'}, 400)
-            cid = str(body.get('id', '')) if isinstance(body, dict) else ''
-            if chats.switch(cid) is None:
+            body = body if isinstance(body, dict) else {}
+            cid = str(body.get('id', ''))
+            if path == '/lab/chats/rename':
+                got = chats.rename(cid, str(body.get('title', '')))
+            elif path == '/lab/chats/remove':
+                got = chats.remove(cid)
+            else:
+                got = chats.switch(cid)
+            if got is None:
                 return Answer.of_json({'error': 'no such chat'}, 404)
             return Answer.of_json({'id': cid})
         if path.startswith('/lab/chat/'):  # the open chat answers its own routes and its variations' routes

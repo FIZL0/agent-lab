@@ -143,7 +143,11 @@ class Variations:
         """The chat's prompt with the view pointed at this variation's page: the person's frame shows the original,
         so lab.view on the chat's address would show the page without this variation's edits."""
         url = self.chat.url
-        if not url or not self.chat.base or url not in text:
+        if not url or not self.chat.base:
+            return text
+        # a lab.view command with no page address (the person's ask may write one so): it gets this variation's
+        text = BARE_VIEW.sub(lambda m: m.group(1) + self.view_url(name) + ' ', text)
+        if url not in text:
             return text
         text = text.replace(url, self.view_url(name))
         text = text.replace("After your edit the person's frame reloads by itself; take a shot again to check.",
@@ -286,6 +290,27 @@ def variations_html(name: str = 'project', token: str = server.TOKEN, style=None
     return page.replace('</body>', '<script>' + VARIATIONS_JS.read_text(encoding='utf-8') + '</script></body>', 1)
 
 
+# `python3 -m lab.view shot|record|screen` with no page address before what it does
+BARE_VIEW = re.compile(r'(python3? -m lab\.view\s+)(?=(?:shot|record|screen)\b)')
+# an absolute path the page loads a file by: src="/app.js", href='/style.css', url(/dot.png), @import "/x.css",
+# import x from '/x.js', import('/x.js') (not //host/..., and not the lab's own /lab/... routes)
+ABSOLUTE = re.compile(r'''(\b(?:src|href|poster|action)\s*=\s*["']?|\burl\(\s*["']?|@import\s+["']'''
+                      r'''|\bfrom\s*["']|\bimport\s*\(?\s*["'])/(?!/|lab/)''', re.I)
+SRCSET = re.compile(r'''(\bsrcset\s*=\s*)(["'])(.*?)\2''', re.I | re.S)
+# the kinds of file whose absolute paths a variation's view puts under its own address
+REWRITTEN = ('text/html', 'text/css', 'application/javascript', 'text/javascript')
+
+
+def under_variation(body: bytes, name: str) -> bytes:
+    """A variation's HTML, CSS or script with its absolute paths put under the variation's own address, so
+    /style.css is the variation's style.css, not the original's (which the person's frame keeps showing)."""
+    prefix = f"/lab/chat/variation/{quote(name, safe='')}/"
+    text = ABSOLUTE.sub(lambda m: m.group(1) + prefix, body.decode('utf-8', 'surrogateescape'))
+    text = SRCSET.sub(lambda m: m.group(1) + m.group(2) + re.sub(r'(^|,\s*)/(?!/|lab/)', r'\g<1>' + prefix,
+                                                                  m.group(3)) + m.group(2), text)
+    return text.encode('utf-8', 'surrogateescape')
+
+
 def page_file(base: Path | None, rel: str) -> Path | None:
     """The file at this path under a page folder (a folder is its index.html), never one outside it."""
     if base is None:
@@ -324,7 +349,10 @@ class VariationsAdapter(lab_chat.ChatAdapter):
                 kind = mimetypes.guess_type(file.name)[0] or 'application/octet-stream'
                 if kind.startswith('text/') or kind in ('application/javascript', 'application/json'):
                     kind += '; charset=utf-8'
-                return Answer(200, kind, file.read_bytes())
+                body = file.read_bytes()
+                if name != ORIGINAL and kind.split(';')[0] in REWRITTEN:
+                    body = under_variation(body, name)
+                return Answer(200, kind, body)
             return self.inner.answer(Request(method, '/' + rel, request.query, request.body))
         if method == 'POST' and (path == '/lab/chat/say' or path.startswith('/lab/chat/variations/')):
             try:

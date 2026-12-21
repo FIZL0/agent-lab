@@ -30,17 +30,29 @@ Example: `agent-lab --page concept.html --chat`.
 
 ## Install
 
-Install the lab once, as a command you can run from any project folder:
+The recommended way to run the lab is the installed one, because it updates itself. Install it once, as a command
+you can run from any project folder:
 
     pipx install git+https://github.com/FIZL0/agent-lab
     # or: uv tool install git+https://github.com/FIZL0/agent-lab
 
-Then, from your project's folder, write an `adapter.py` (below) and run `agent-lab --adapter PATH`. It takes the
-same options as `python3 -m lab`: `agent-lab --adapter . --chat` starts the lab chat on the adapter in this folder.
+Then, from your project's folder, write an `adapter.py` (below) and run `agent-lab --adapter PATH`, with no
+`--no-update`. It takes the same options as `python3 -m lab`: `agent-lab --adapter . --chat` starts the lab chat on
+the adapter in this folder.
 
 An installed lab updates itself: on start and then every hour it looks for a newer release, and when one is out and
-no chat reply is in progress, it installs it and starts again. Turn that off with `--no-update`, or by setting
-`AGENT_LAB_NO_UPDATE=1`.
+no chat reply is in progress, it installs it and starts again. Updates arrive only when a new release tag (`vX.Y.Z`)
+is published; a commit on the main branch alone changes nothing for an installed lab.
+
+A lab run from a git checkout (`python3 -m lab ...`), or started with `--no-update` (or `AGENT_LAB_NO_UPDATE=1`, as
+agent-runner's `web_lab.py` does now), never updates itself: it stays on the code it started with.
+
+See the installed version:
+
+    pipx list | grep agent-lab
+    python3 -c "from importlib.metadata import version; print(version('agent-lab'))"
+
+Update by hand: `pipx upgrade agent-lab` (or `uv tool upgrade agent-lab`).
 
 ## The rule
 
