@@ -46,12 +46,14 @@ EXAMPLE = {
 AGENT_SAYS = 'This is the inner lab: no agent works here. Its answers are example data.'
 
 _ROOT_ADDRESS = re.compile(r'''(['"`])/lab/''')
+_CHAT_ADDRESS = re.compile(r'''(['"`])(chats?/|\./chats(?=['"`]))''')  # B16: the chat page's addresses, relative to /lab/chat
 _FRAME_SRC = re.compile(r'''src="/\?t=''')
 
 
 def inner_addresses(page: str) -> str:
     """The inner lab's page with its root addresses moved under INNER, so they do not reach the outer lab."""
     page = _ROOT_ADDRESS.sub(lambda m: m.group(1) + INNER + '/lab/', page)
+    page = _CHAT_ADDRESS.sub(lambda m: m.group(1) + INNER + '/lab/' + m.group(2).removeprefix('./'), page)
     return _FRAME_SRC.sub(f'src="{PAGE}/?t=', page)
 
 

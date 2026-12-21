@@ -129,7 +129,7 @@ try:
         check(call(f'{base}/lab/chat')[0] == 200, 'the default token is no secret: the chat page opens without it (B10)')
         status, page = call(f'{base}/lab/chat?t={T}')
         check(status == 200, '/lab/chat serves the chat page')
-        for bit in ('id="f"', 'id="chat"', 'Keep it', '/lab/chat/tap', 'data-w="phone"', f'src="/?t={T}"',
+        for bit in ('id="f"', 'id="chat"', 'Keep it', "'chat/tap'", 'data-w="phone"', f'src="/?t={T}"',
                     'id="mic"', 'SpeechRecognition', "id='chatb'", 'window.innerWidth>=760', '#chat,#chatb{'):
             check(bit in page, f'the chat page has {bit}')
         check('/*CHAT_TOKENS*/' not in page, 'the tokens are put in')
@@ -487,7 +487,7 @@ try:
         _tc.terminals.close()
 finally:
     shutil.rmtree(_tt, ignore_errors=True)
-check('id="termb"' in H and "post('/lab/chat/terminal'" in H, 'the panel has a Terminal button that opens the ttyd frame')
+check('id="termb"' in H and "post('chat/terminal'" in H, 'the panel has a Terminal button that opens the ttyd frame')
 
 # F27d: the change list: items, Keep one, Remove one, Keep all, Remove all
 _ct = Path(tempfile.mkdtemp())
@@ -540,7 +540,18 @@ try:
     check(not (_ct / 'pg' / 'n2.css').exists(), 'Remove of a new file deletes it')
 finally:
     shutil.rmtree(_ct, ignore_errors=True)
-check('id="keepall"' in H and 'id="removeall"' in H and "post('/lab/chat/remove'" in H, 'the panel has the change list')
+check('id="keepall"' in H and 'id="removeall"' in H and "post('chat/remove'" in H, 'the panel has the change list')
+
+# B16: the chat page works behind any path prefix (the run page's /lab): its addresses are relative to /lab/chat
+import re as _re  # noqa: E402
+from urllib.parse import urljoin as _urljoin  # noqa: E402
+for _f in ('chat.html', 'chats.html', 'variations.js', 'inspect_pick.js'):
+    _t = (ROOT / 'lab' / _f).read_text(encoding='utf-8')
+    _abs = _re.findall(r"""['"`]/lab/[^'"`]*""", _t)
+    check(not _abs, f'lab/{_f} has no absolute /lab/ address: {_abs[:5]}')
+_page = '/runner/lab/chat'
+check(_urljoin(_page, 'chat/say') == '/runner/lab/chat/say' and _urljoin(_page, 'chats') == '/runner/lab/chats',
+      'relative addresses stay under the prefix the chat page is served at')
 
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)

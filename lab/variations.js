@@ -17,7 +17,7 @@ function button(text,title,on,go,off){const b=document.createElement('button');b
 function other(){if(st.showing!=='original')return 'original';const r=st.items.find(v=>v.state==='ready');return r?r.name:'';}
 function compare(){const o=comparing&&other();if(!o){if(f2){f2.remove();f2=null;}return;}
  if(!f2){f2=document.createElement('iframe');f2.id='f2';fr.parentNode.appendChild(f2);}
- f2.style.width=fr.style.width;const src=(window.labBase||'')+'/lab/chat/variation/'+o+'/';if(f2.dataset.src!==src){f2.dataset.src=src;f2.src=src;}}
+ f2.style.width=fr.style.width;const src='chat/variation/'+o+'/';if(f2.dataset.src!==src){f2.dataset.src=src;f2.src=src;}}
 function draw(){const items=st.items||[];bar.hidden=!items.length;if(!items.length){comparing=false;compare();return;}
  const kids=[];const w=document.createElement('span');w.className='what';w.textContent='Variations of: '+st.ask;kids.push(w);
  kids.push(button('Original','The page without any variation',st.showing==='original',()=>show('original')));
@@ -25,14 +25,14 @@ function draw(){const items=st.items||[];bar.hidden=!items.length;if(!items.leng
   st.showing===v.name,()=>show(v.name),v.state!=='ready'));
  const g=document.createElement('span');g.className='gap';kids.push(g);
  kids.push(button('Compare','The original beside it',comparing,()=>{comparing=!comparing;draw();}));
- kids.push(button('More','A few more takes on the same ask',false,()=>vpost('/lab/chat/variations/more'),st.busy));
+ kids.push(button('More','A few more takes on the same ask',false,()=>vpost('chat/variations/more'),st.busy));
  const orig=st.showing==='original';
  kids.push(button(orig?'Keep the original':'Keep this one',orig?'Drop every variation; the page stays as it was':
   'Its edits become the chat\'s change; the other variations go',false,
-  ()=>vpost('/lab/chat/variations/keep',{name:st.showing}).then(look),st.busy));
+  ()=>vpost('chat/variations/keep',{name:st.showing}).then(look),st.busy));
  bar.replaceChildren(...kids);compare();}
-async function show(name){st.showing=name;draw();await vpost('/lab/chat/variations/show',{name});look();}
-let seenState='';async function look(){try{const t=await (await fetch('/lab/chat/variations')).text();
+async function show(name){st.showing=name;draw();await vpost('chat/variations/show',{name});look();}
+let seenState='';async function look(){try{const t=await (await fetch('chat/variations')).text();
  if(t!==seenState){seenState=t;st=JSON.parse(t);draw();}}catch(e){}}
 document.querySelectorAll('nav button[data-w]').forEach(b=>b.addEventListener('click',()=>compare()));
 (function poll(){look().finally(()=>setTimeout(poll,800));})();})();
