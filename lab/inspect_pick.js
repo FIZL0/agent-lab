@@ -60,7 +60,7 @@ function hook(){const d=fr.contentDocument;if(!d||d.labPick)return;d.labPick=tru
  d.addEventListener('keydown',ev=>{if(picking&&ev.key==='Escape')set(false);});
  d.addEventListener('click',ev=>{if(!picking)return;ev.preventDefault();ev.stopPropagation();
   const e=ev.target,r=e.getBoundingClientRect(),w=fr.contentWindow;set(false);
-  fetch('/lab/chat/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  fetch('chat/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
    selector:sel(e),tag:e.tagName.toLowerCase(),classes:[...e.classList],role:e.getAttribute('role')||'',
    label:label(e),text:(e.innerText||'').slice(0,200),styles:styles(e),
    rect:{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height)},

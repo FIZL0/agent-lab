@@ -38,7 +38,7 @@ document.getElementById('say').addEventListener('submit',()=>setTimeout(chatDraf
 function chatDraftShow(id,first){let d=null;try{d=localStorage.getItem(chatDraftKey(id));}catch(e){}
  if(d===null&&first)return;  // first load, no draft kept for this chat yet: the project's draft stays in the box
  box.value=d||'';keepDraft();}
-function chatRename(id,title){chatRen='';chatSwitch(chatPost('/lab/chats/rename',{id,title}));}
+function chatRename(id,title){chatRen='';chatSwitch(chatPost('chats/rename',{id,title}));}
 let chatLast=[];
 function chatRows(l){chatLast=l;const o=l.find(c=>c.open);
  document.getElementById('chatopen').textContent=o?o.name:'';
@@ -51,12 +51,12 @@ function chatRows(l){chatLast=l;const o=l.find(c=>c.open);
   b.setAttribute('aria-selected',c.open?'true':'false');if(c.open)b.setAttribute('aria-current','true');
   const s=document.createElement('span');s.textContent=c.name;b.appendChild(s);b.title=c.name;
   if(c.busy){const d=document.createElement('i');d.className='busy';d.title='The agent is at work';b.appendChild(d);}
-  b.onclick=()=>chatSwitch(chatPost('/lab/chats/open',{id:c.id}));
+  b.onclick=()=>chatSwitch(chatPost('chats/open',{id:c.id}));
   const e=document.createElement('button');e.type='button';e.className='ren';e.textContent='✎';
   e.title='Rename this chat';e.setAttribute('aria-label','Rename this chat');e.onclick=()=>chatRenameBox(r,c);
   const x=document.createElement('button');x.type='button';x.className='del';x.textContent='×';
   x.title='Remove this chat';x.setAttribute('aria-label','Remove this chat');
-  x.onclick=()=>{try{localStorage.removeItem(chatDraftKey(c.id));}catch(e){}chatSwitch(chatPost('/lab/chats/remove',{id:c.id}));};
+  x.onclick=()=>{try{localStorage.removeItem(chatDraftKey(c.id));}catch(e){}chatSwitch(chatPost('chats/remove',{id:c.id}));};
   r.append(b,e,x);return r;}));}
 /* Rename, in the tab itself: Enter keeps it, Esc or leaving the box does not */
 function chatRenameBox(r,c){chatRen=c.id;const i=document.createElement('input');i.value=c.name;i.maxLength=80;
@@ -68,14 +68,14 @@ function chatShown(){seenLines=-1;document.getElementById('lines').replaceChildr
  try{fr.contentWindow.location.reload();}catch(e){}}
 /* a lines answer asked for while another chat was open is that chat's: ask again, so the open chat's lines show */
 const chatFetch=window.fetch.bind(window);
-window.fetch=async function(u,...o){if(!String(u).startsWith('/lab/chat/lines'))return chatFetch(u,...o);
+window.fetch=async function(u,...o){if(!String(u).startsWith('chat/lines'))return chatFetch(u,...o);
  for(let i=0;;i++){const asked=openChat,r=await chatFetch(u,...o);if(asked===openChat||i>=3)return r;}};
 /* the browser does not send a POST again when its kept-alive connection was closed under it ("Failed to fetch"):
    the list does, a few times, so a click is never lost */
 async function chatPost(u,b){for(let i=0;;i++){try{return await post(u,b);}catch(e){if(i>=3)throw e;}}}
 async function chatSwitch(p){try{await p;}catch(e){}chatList();}
-document.getElementById('chatnew').onclick=()=>chatSwitch(chatPost('/lab/chats/new',{}));
+document.getElementById('chatnew').onclick=()=>chatSwitch(chatPost('chats/new',{}));
 let chatTimer=0;async function chatList(){clearTimeout(chatTimer);
- try{chatRows(await (await fetch('/lab/chats')).json());}catch(e){}chatTimer=setTimeout(chatList,1500);}
+ try{chatRows(await (await fetch('./chats')).json());}catch(e){}chatTimer=setTimeout(chatList,1500);}
 chatList();
 </script>
