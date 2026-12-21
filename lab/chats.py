@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:  # so `python3 lab/chats.py` finds the lab package too
     sys.path.insert(0, str(ROOT))
 
-from lab import chat as lab_chat, chat_style, server, variations as lab_variations  # noqa: E402
+from lab import chat as lab_chat, chat_style, server, variations as lab_variations, view as lab_view  # noqa: E402
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 
 CHATS_HTML = Path(__file__).resolve().parent / 'chats.html'
@@ -107,6 +107,7 @@ class Chats:
         self.chats: list[ListedChat] = []
         self.open: ListedChat | None = None
         self.url = ''
+        self.view = None  # the lab's view of the person's screen (lab/view.py), set by serve()
         self.made = 0
         self.new()
 
@@ -125,6 +126,7 @@ class Chats:
                 self.made += 1
                 chat = ListedChat(self, f'c{self.made}', agent=self.agent)
                 chat.url = self.url
+                chat.view = self.view
                 self.chats.append(chat)
             self.open = chat
         return chat
@@ -241,12 +243,14 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
           chats: Chats | None = None):
     """Start the lab with its chat list for this adapter; returns (server, chats)."""
     chats = chats or Chats(adapter)
-    srv = server.serve(ChatsAdapter(adapter, chats, token), port, bind, token)
+    chats.view = lab_view.ViewAdapter(ChatsAdapter(adapter, chats, token))  # /lab/view/screen for python3 -m lab.view
+    srv = server.serve(chats.view, port, bind, token)
     host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
     chats.url = f'http://{host}:{srv.server_address[1]}/lab?t={quote(token, safe="")}'
     with chats.lock:
         for c in chats.chats:
             c.url = chats.url
+            c.view = chats.view
     return srv, chats
 
 
