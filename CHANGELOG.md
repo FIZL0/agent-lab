@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: the Lab opened from the run page's Tools page shows the page once and its chat connects (B15)
 - Added: the lab chat's Changes box says what each change does and shows its diff (F33)
 - Changed: README recommends the self-updating install (D3)
 - Fixed: a one-file --page page now shows the chat agent's edits (T25)
