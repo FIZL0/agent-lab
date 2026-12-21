@@ -188,8 +188,10 @@ try:
     check(any(c.startswith(f'{sleep.FRAME_COOKIE}=1') for c in cookies), 'the frame marks its page with a cookie')
     jar = f'{server.COOKIE}={T}; {sleep.FRAME_COOKIE}=1'
     page = call(f'{base}/', cookie=jar)[1]
-    check('<head><script src="/lab/sleep.js"></script><meta' in page, 'a page opened from the frame gets sleep.js first')
-    check('<head><script src="/lab/sleep.js">' in call(f'{base}/', cookie=jar, dest='iframe')[1],
+    # B15: the lab's base script comes first, then sleep.js loaded through it (so a prefix in front of the lab is kept)
+    sl = 'labUrl("/lab/sleep.js")'
+    check(sl in page and page.index(sl) < page.index('<meta'), 'a page opened from the frame gets sleep.js first')
+    check(sl in call(f'{base}/', cookie=jar, dest='iframe')[1],
           'so does a page the browser says is in a frame')
     check('sleep.js' not in call(f'{base}/?t={T}')[1], 'a page opened by itself is served as it is')
     check('sleep.js' not in call(f'{base}/', cookie=jar, dest='document')[1],

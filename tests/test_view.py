@@ -98,8 +98,8 @@ def no_browser_checks(tmp: Path) -> None:
     try:
         base = f'http://127.0.0.1:{srv.server_address[1]}'
         html = get(f'{base}/lab/chat?t=lab').decode()
-        check(html.rstrip().endswith('<script src="/lab/view.js"></script></body></html>'),
-              'the lab chat page loads view.js last')
+        check(html.rstrip().endswith('labUrl("/lab/view.js")+\'"><\\/script>\')</script></body></html>'),
+              'the lab chat page loads view.js last (through labUrl, B15)')
         req = urllib.request.Request(f'{base}/lab/view/screen?t=lab', method='POST', data=json.dumps(
             {'layout': 'wide', 'width': 1280, 'height': 800, 'path': '/#t3'}).encode())
         get(req)

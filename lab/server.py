@@ -18,6 +18,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import sys
 import threading
 import time
@@ -85,8 +86,8 @@ nav button.on{border-color:var(--accent);color:var(--accent)}
 main{flex:1;display:flex;justify-content:center;overflow:auto}
 iframe{border:0;background:#fff;height:100%;max-width:100%}
 </style></head><body><nav>lab: __NAME__ __BUTTONS__<span id="said"></span></nav>
-<main><iframe id="f" src="/?t=__TOKEN__"></iframe></main><script>
-const W=__WIDTHS__,f=document.getElementById('f');
+<main><iframe id="f" data-src="/?t=__TOKEN__"></iframe></main><script>
+const W=__WIDTHS__,f=document.getElementById('f');f.src=(window.labUrl||(u=>u))(f.dataset.src);
 function width(k){f.style.width=W[k]+'px';localStorage.labWidth=k;
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.w===k));}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>width(b.dataset.w));
@@ -97,6 +98,43 @@ async function look(){try{const p=await (await fetch('/lab/print')).text();
  seen=p;}catch(e){}setTimeout(look,500);}
 look();
 </script></body></html>"""
+
+
+BASE_JS = """<script>(()=>{const s=__SERVED__,p=location.pathname;
+const b=s!=='/'&&p.endsWith(s)?p.slice(0,p.length-s.length):s==='/'&&p.endsWith('/')?p.slice(0,-1):'';
+const fix=u=>b&&typeof u==='string'&&u[0]==='/'&&u[1]!=='/'&&!u.startsWith(b+'/')?b+u:u;
+window.labBase=b;window.labUrl=fix;if(!b)return;
+const F=window.fetch;window.fetch=function(u,o){return F.call(this,u instanceof Request?u:fix(u),o)};
+const E=window.EventSource;if(E)window.EventSource=class extends E{constructor(u,o){super(fix(u),o)}};
+const X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u,...r){return X.call(this,m,fix(u),...r)};
+})()</script>"""
+
+
+def base_html(body: bytes, served: str) -> bytes:
+    """B15: an HTML page of the lab, or the page in its frame, made to work under a prefix the lab cannot see (a run
+    page's <run page>/toolpage/<PORT>/ forwards to the lab as /): a script first in it finds the prefix (location's path
+    less the path the lab served) as `labBase`, gives `labUrl(address)`, and puts the prefix before root addresses
+    ('/x') in fetch, EventSource and XMLHttpRequest; the lab's own <script src="/lab/..."> tags load through labUrl.
+    Without a prefix it changes no address."""
+    tag = BASE_JS.replace('__SERVED__', json.dumps(served).replace('<', '\\u003c')).encode('utf-8')
+    body = re.sub(rb'<script src="(/lab/[\w./-]+)"></script>',
+                  rb"""<script>document.write('<script src="'+labUrl("\1")+'"><\\/script>')</script>""", body)
+    return _put_first(body, tag)
+
+
+def _put_first(body: bytes, tag: bytes) -> bytes:
+    low = body[:4096].lower()
+    at = low.find(b'<head')
+    if at >= 0:
+        end = body.find(b'>', at)
+        if end >= 0:
+            return body[:end + 1] + tag + body[end + 1:]
+    at = low.find(b'<html')
+    if at >= 0:
+        end = body.find(b'>', at)
+        if end >= 0:
+            return body[:end + 1] + tag + body[end + 1:]
+    return tag + body
 
 
 def _html(text: str) -> str:
@@ -128,6 +166,9 @@ class Handler(BaseHTTPRequestHandler):
              extra=()) -> None:
         if isinstance(body, str):
             body = body.encode('utf-8')
+        if status == 200 and type.startswith('text/html') and body and (
+                urlsplit(self.path).path.startswith('/lab') or lab_sleep.framed(self.headers)):
+            body = base_html(body, urlsplit(self.path).path or '/')
         self.send_response(status)
         self.send_header('Content-Type', type)
         self.send_header('Content-Length', str(len(body)))
@@ -169,7 +210,8 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(url.path) or '/'
         if path == '/' and given is None and self.command in ('GET', 'HEAD') and self._top_page():
             # B10: a bare / opened as a page (the run page's Lab link) gets the lab's frame, not the page alone
-            return self.send(302, '', extra=[('Location', self.server.lab.home)])
+            # B15: relative, so a prefix in front of the lab (a run page's /toolpage/<PORT>/) is kept
+            return self.send(302, '', extra=[('Location', self.server.lab.home.lstrip('/'))])
         if self.command in ('GET', 'HEAD'):
             if path == '/lab':
                 return self.send(200, frame_html(self.server.lab.adapter.name, token), 'text/html; charset=utf-8', set_cookie,

@@ -17,7 +17,7 @@ function button(text,title,on,go,off){const b=document.createElement('button');b
 function other(){if(st.showing!=='original')return 'original';const r=st.items.find(v=>v.state==='ready');return r?r.name:'';}
 function compare(){const o=comparing&&other();if(!o){if(f2){f2.remove();f2=null;}return;}
  if(!f2){f2=document.createElement('iframe');f2.id='f2';fr.parentNode.appendChild(f2);}
- f2.style.width=fr.style.width;const src='/lab/chat/variation/'+o+'/';if(f2.dataset.src!==src){f2.dataset.src=src;f2.src=src;}}
+ f2.style.width=fr.style.width;const src=(window.labBase||'')+'/lab/chat/variation/'+o+'/';if(f2.dataset.src!==src){f2.dataset.src=src;f2.src=src;}}
 function draw(){const items=st.items||[];bar.hidden=!items.length;if(!items.length){comparing=false;compare();return;}
  const kids=[];const w=document.createElement('span');w.className='what';w.textContent='Variations of: '+st.ask;kids.push(w);
  kids.push(button('Original','The page without any variation',st.showing==='original',()=>show('original')));

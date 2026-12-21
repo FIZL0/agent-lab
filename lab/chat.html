@@ -196,7 +196,7 @@ let seenLines=-1,seenKey='';async function lines(){try{const l=await (await fetc
  if(x.who==='person'&&(x.pictures||x.queued)){const d=document.createElement('div');d.className='person'+(x.queued?' queued':'');
   if(x.text){const t=document.createElement('p');t.textContent=x.text;d.append(t);}
   if(x.pictures&&x.pictures.length){const g=document.createElement('div');g.className='pics';
-   g.append(...x.pictures.map((n,i)=>{const a=document.createElement('a'),im=document.createElement('img');a.href=im.src='/lab/chat/picture/'+encodeURIComponent(n);
+   g.append(...x.pictures.map((n,i)=>{const a=document.createElement('a'),im=document.createElement('img');a.href=im.src=(window.labBase||'')+'/lab/chat/picture/'+encodeURIComponent(n);
     a.target='_blank';im.alt='Picture '+(i+1);im.loading='lazy';a.append(im);return a;}));d.append(g);}
   if(x.queued){const q=document.createElement('span');q.className='qtag';q.textContent='Queued: goes with the next turn';d.append(q);}
   return d;}
