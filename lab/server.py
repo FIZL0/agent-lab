@@ -39,6 +39,8 @@ WIDTHS = {'phone': 390, 'tablet': 820, 'wide': 1280}
 LOOK = 0.3  # s between looks at the watched files
 COOKIE = 'lab_t'
 MAX_BODY = 10 * 1024 * 1024
+# F35: the requests the Lab's pages send by themselves on a timer; they do not keep an idle Lab running
+POLLS = ('/lab/print', '/chat/lines', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
 
 
 def page_print(adapter: Adapter) -> str:
@@ -64,6 +66,7 @@ class Lab:
         self.print = ''
         self.lock = threading.Lock()
         self.sleep = lab_sleep.Sleep()
+        self.used = time.monotonic()  # F35: the last request a person made (not a page's polling); idle stop reads it
         self.fresh()
 
     def fresh(self) -> bool:
@@ -191,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self) -> None:
         url = urlsplit(self.path)
+        if self.command != 'GET' or not url.path.endswith(POLLS):  # F35: a page's own polling is not use
+            self.server.lab.used = time.monotonic()
         query = {k: v[0] if len(v) == 1 else v for k, v in parse_qs(url.query, keep_blank_values=True).items()}
         try:
             length = int(self.headers.get('Content-Length') or 0)

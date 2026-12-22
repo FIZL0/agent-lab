@@ -19,6 +19,7 @@ from lab import chat as lab_chat
 from lab import server
 from lab import update
 from lab import chats as lab_chats
+from lab import labs as lab_labs
 from lab.adapter import StaticPage, load
 
 PORTS = {False: 8790, True: 8791}  # the default port of the lab, and of the lab chat
@@ -43,6 +44,8 @@ def start_updater(no_update: bool, chats, srv, env=None, **kw):
 
 
 def main(argv: list[str]) -> int:
+    if argv and argv[0] in ('open', 'labs', 'stop'):  # F35: saved Labs, started and stopped by agent-lab itself
+        return lab_labs.main(argv[0], argv[1:])
     ap = argparse.ArgumentParser(prog='agent-lab', description=__doc__.splitlines()[0])
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument('--adapter', type=Path, help="the project's adapter.py, or the folder holding it")
@@ -56,6 +59,8 @@ def main(argv: list[str]) -> int:
                     help="with --chat: the agent command; the prompt goes last")
     ap.add_argument('--no-update', action='store_true',
                     help='do not update to new releases (also: env AGENT_LAB_NO_UPDATE=1)')
+    ap.add_argument('--state', type=Path, help='F35: the saved Lab folder this Lab keeps its chats and record in')
+    ap.add_argument('--idle', type=float, default=0, help='F35: stop after this many seconds unused (0: never)')
     a = ap.parse_args(argv)
     port = PORTS[a.chat] if a.port is None else a.port
     try:
@@ -84,7 +89,14 @@ def main(argv: list[str]) -> int:
     srv.lab.home = path  # B10: the run page's Lab link opens / with no token: it lands here
     server.restart_on_code_change(srv)  # B11: a fix merged into the lab's checkout goes live by itself
     start_updater(a.no_update, chats, srv)  # F26: new releases go live by themselves, between chat replies
-    print(('lab chat: ' if a.chat else 'lab: ') + open_url(a.bind, srv.server_address[1], path, a.token), flush=True)
+    url = open_url(a.bind, srv.server_address[1], path, a.token)
+    if chats is not None and a.state:
+        lab_labs.restore_chats(chats, a.state / 'chats.json')  # F35: the saved Lab's chats and their changes
+        lab_labs.prune_worktrees(chats)
+    print(('lab chat: ' if a.chat else 'lab: ') + url, flush=True)
+    if a.state or a.idle:
+        lab_labs.keep(srv, chats, a.state.resolve() if a.state else None, url, a.idle)
+        return 0
     try:
         while True:
             time.sleep(3600)
