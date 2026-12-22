@@ -87,12 +87,12 @@ def main(argv: list[str]) -> int:
         return 2
     path = '/lab/chat' if a.chat else '/lab'
     srv.lab.home = path  # B10: the run page's Lab link opens / with no token: it lands here
+    if chats is not None and a.state:  # before the restart watchers start, so a restart cannot cut it short
+        lab_labs.restore_chats(chats, a.state / 'chats.json')  # F35: the saved Lab's chats and their changes
+        lab_labs.prune_worktrees(chats)
     server.restart_on_code_change(srv)  # B11: a fix merged into the lab's checkout goes live by itself
     start_updater(a.no_update, chats, srv)  # F26: new releases go live by themselves, between chat replies
     url = open_url(a.bind, srv.server_address[1], path, a.token)
-    if chats is not None and a.state:
-        lab_labs.restore_chats(chats, a.state / 'chats.json')  # F35: the saved Lab's chats and their changes
-        lab_labs.prune_worktrees(chats)
     print(('lab chat: ' if a.chat else 'lab: ') + url, flush=True)
     if a.state or a.idle:
         lab_labs.keep(srv, chats, a.state.resolve() if a.state else None, url, a.idle)
