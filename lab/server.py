@@ -19,6 +19,7 @@ import json
 import mimetypes
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -317,8 +318,17 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
 
 
 def code_print() -> str:
-    """The print of the lab's own code (lab/*.py): it changes when a fix lands in the lab's checkout."""
-    return ';'.join(f'{p.name}:{p.stat().st_mtime_ns}' for p in sorted((ROOT / 'lab').glob('*.py')))
+    """The print of the lab's own code: it changes when a fix lands in the lab's checkout. B18: every file under lab/
+    and adapters/ (not only lab/*.py: B16 changed only .html/.js), and the checkout's commit."""
+    files = [p for d in ('lab', 'adapters') for p in sorted((ROOT / d).rglob('*'))
+             if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc']
+    marks = [f'{p.relative_to(ROOT)}:{p.stat().st_mtime_ns}' for p in files]
+    try:
+        head = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                              timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        head = ''
+    return ';'.join([head, *marks])
 
 
 def restart_on_code_change(srv: LabServer) -> None:
