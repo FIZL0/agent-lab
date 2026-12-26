@@ -17,6 +17,7 @@ This is the lab chat (lab/chat.py) with these routes in front of it; it asks not
 from __future__ import annotations
 
 import argparse
+import copy
 import mimetypes
 import os
 import re
@@ -89,6 +90,7 @@ class Variations:
         self.ask = ''
         self.lock = threading.Lock()
         self.threads: list[threading.Thread] = []
+        self.copies: dict = {}  # T37: the adapter pointed at each variation's worktree (by its path)
 
     # --- git: a commit of a checkout's page files as they are, without touching its index or branch
     def snapshot(self, wt: Path, parent: str = 'HEAD') -> str:
@@ -353,7 +355,7 @@ class VariationsAdapter(lab_chat.ChatAdapter):
                 if name != ORIGINAL and kind.split(';')[0] in REWRITTEN:
                     body = under_variation(body, name)
                 return Answer(200, kind, body)
-            return self.inner.answer(Request(method, '/' + rel, request.query, request.body))
+            return self.variation_adapter(name).answer(Request(method, '/' + rel, request.query, request.body))
         if method == 'POST' and (path == '/lab/chat/say' or path.startswith('/lab/chat/variations/')):
             try:
                 body = request.json() or {}
@@ -382,6 +384,20 @@ class VariationsAdapter(lab_chat.ChatAdapter):
                 return Answer.of_json(vs.keep(str(body.get('name', ORIGINAL))))
             return Answer.of_json({'error': 'no such lab route'}, 404)
         return super().answer(request)
+
+    def variation_adapter(self, name: str) -> Adapter:
+        """T37: the adapter as it answers for this variation: a copy pointed at the variation's worktree when the
+        adapter has a point() hook (one that joins its page from parts serves no page file the
+        lab can find, so it must read the variation's parts itself); else the adapter itself."""
+        got = None if name == ORIGINAL else self.variations.find(name)
+        if not got or not hasattr(self.inner, 'point'):
+            return self.inner
+        own = self.variations.copies.get(str(got['worktree']))
+        if own is None:
+            own = copy.copy(self.inner)
+            own.point(Path(got['worktree']))
+            self.variations.copies[str(got['worktree'])] = own
+        return own
 
     def _make(self, said: str) -> None:
         try:
