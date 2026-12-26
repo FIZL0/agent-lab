@@ -401,7 +401,8 @@ class Chat:
         return got
 
 
-TERMINAL = ['claude', '--continue', '--permission-mode', 'acceptEdits']  # the chat's own session, resumed in a terminal
+# the chat's own session, resumed in a terminal; B21: before any Say there is none to continue, so start a new one
+TERMINAL = ['sh', '-c', 'claude --continue --permission-mode acceptEdits || exec claude --permission-mode acceptEdits']
 
 
 class Terminals:
