@@ -118,3 +118,39 @@ class Updater:
     def start(self) -> 'Updater':
         threading.Thread(target=self.run, name='lab-update', daemon=True).start()
         return self
+
+
+def update_checkout(root=None, run=subprocess.run) -> str:
+    """F35: before a Lab starts, bring a lab run from a git checkout to its newest commit: fetch, then fast-forward
+    when the checkout is on a branch with an upstream and has no uncommitted changes. Returns what happened:
+    'updated', 'current', or why it was left as is ('not a checkout', 'changed files', 'no upstream', 'failed')."""
+    from pathlib import Path
+    root = Path(root) if root else Path(__file__).resolve().parent.parent
+
+    def git(*args):
+        return run(['git', '-C', str(root), *args], capture_output=True, text=True, timeout=120)
+
+    try:
+        if not (root / '.git').exists():
+            return 'not a checkout'
+        if git('status', '--porcelain', '--untracked-files=no').stdout.strip():
+            return 'changed files'
+        if git('rev-parse', '--abbrev-ref', '@{upstream}').returncode:
+            return 'no upstream'
+        before = git('rev-parse', 'HEAD').stdout.strip()
+        if git('fetch', '-q').returncode or git('merge', '-q', '--ff-only', '@{upstream}').returncode:
+            return 'failed'
+        return 'updated' if git('rev-parse', 'HEAD').stdout.strip() != before else 'current'
+    except (OSError, subprocess.SubprocessError):
+        return 'failed'
+
+
+def update_before_start(env=None) -> str:
+    """F35: the update a Lab takes before it starts: its checkout's newest commit, or the newest release when
+    installed. Off as the hourly check is (AGENT_LAB_NO_UPDATE)."""
+    if off(env):
+        return 'off'
+    if installed_version() is None:
+        return update_checkout()
+    tag = Updater().newer()
+    return ('updated' if pip_upgrade(tag) else 'failed') if tag else 'current'

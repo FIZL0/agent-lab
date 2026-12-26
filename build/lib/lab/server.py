@@ -18,6 +18,8 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
+import subprocess
 import sys
 import threading
 import time
@@ -37,6 +39,8 @@ WIDTHS = {'phone': 390, 'tablet': 820, 'wide': 1280}
 LOOK = 0.3  # s between looks at the watched files
 COOKIE = 'lab_t'
 MAX_BODY = 10 * 1024 * 1024
+# F35: the requests the Lab's pages send by themselves on a timer; they do not keep an idle Lab running
+POLLS = ('/lab/print', '/chat/lines', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
 
 
 def page_print(adapter: Adapter) -> str:
@@ -62,6 +66,7 @@ class Lab:
         self.print = ''
         self.lock = threading.Lock()
         self.sleep = lab_sleep.Sleep()
+        self.used = time.monotonic()  # F35: the last request a person made (not a page's polling); idle stop reads it
         self.fresh()
 
     def fresh(self) -> bool:
@@ -85,8 +90,8 @@ nav button.on{border-color:var(--accent);color:var(--accent)}
 main{flex:1;display:flex;justify-content:center;overflow:auto}
 iframe{border:0;background:#fff;height:100%;max-width:100%}
 </style></head><body><nav>lab: __NAME__ __BUTTONS__<span id="said"></span></nav>
-<main><iframe id="f" src="/?t=__TOKEN__"></iframe></main><script>
-const W=__WIDTHS__,f=document.getElementById('f');
+<main><iframe id="f" data-src="/?t=__TOKEN__"></iframe></main><script>
+const W=__WIDTHS__,f=document.getElementById('f');f.src=(window.labUrl||(u=>u))(f.dataset.src);
 function width(k){f.style.width=W[k]+'px';localStorage.labWidth=k;
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.w===k));}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>width(b.dataset.w));
@@ -97,6 +102,43 @@ async function look(){try{const p=await (await fetch('/lab/print')).text();
  seen=p;}catch(e){}setTimeout(look,500);}
 look();
 </script></body></html>"""
+
+
+BASE_JS = """<script>(()=>{const s=__SERVED__,p=location.pathname;
+const b=s!=='/'&&p.endsWith(s)?p.slice(0,p.length-s.length):s==='/'&&p.endsWith('/')?p.slice(0,-1):'';
+const fix=u=>b&&typeof u==='string'&&u[0]==='/'&&u[1]!=='/'&&!u.startsWith(b+'/')?b+u:u;
+window.labBase=b;window.labUrl=fix;if(!b)return;
+const F=window.fetch;window.fetch=function(u,o){return F.call(this,u instanceof Request?u:fix(u),o)};
+const E=window.EventSource;if(E)window.EventSource=class extends E{constructor(u,o){super(fix(u),o)}};
+const X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u,...r){return X.call(this,m,fix(u),...r)};
+})()</script>"""
+
+
+def base_html(body: bytes, served: str) -> bytes:
+    """B15: an HTML page of the lab, or the page in its frame, made to work under a prefix the lab cannot see (a run
+    page's <run page>/toolpage/<PORT>/ forwards to the lab as /): a script first in it finds the prefix (location's path
+    less the path the lab served) as `labBase`, gives `labUrl(address)`, and puts the prefix before root addresses
+    ('/x') in fetch, EventSource and XMLHttpRequest; the lab's own <script src="/lab/..."> tags load through labUrl.
+    Without a prefix it changes no address."""
+    tag = BASE_JS.replace('__SERVED__', json.dumps(served).replace('<', '\\u003c')).encode('utf-8')
+    body = re.sub(rb'<script src="(/lab/[\w./-]+)"></script>',
+                  rb"""<script>document.write('<script src="'+labUrl("\1")+'"><\\/script>')</script>""", body)
+    return _put_first(body, tag)
+
+
+def _put_first(body: bytes, tag: bytes) -> bytes:
+    low = body[:4096].lower()
+    at = low.find(b'<head')
+    if at >= 0:
+        end = body.find(b'>', at)
+        if end >= 0:
+            return body[:end + 1] + tag + body[end + 1:]
+    at = low.find(b'<html')
+    if at >= 0:
+        end = body.find(b'>', at)
+        if end >= 0:
+            return body[:end + 1] + tag + body[end + 1:]
+    return tag + body
 
 
 def _html(text: str) -> str:
@@ -128,6 +170,9 @@ class Handler(BaseHTTPRequestHandler):
              extra=()) -> None:
         if isinstance(body, str):
             body = body.encode('utf-8')
+        if status == 200 and type.startswith('text/html') and body and (
+                urlsplit(self.path).path.startswith('/lab') or lab_sleep.framed(self.headers)):
+            body = base_html(body, urlsplit(self.path).path or '/')
         self.send_response(status)
         self.send_header('Content-Type', type)
         self.send_header('Content-Length', str(len(body)))
@@ -149,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self) -> None:
         url = urlsplit(self.path)
+        if self.command != 'GET' or not url.path.endswith(POLLS):  # F35: a page's own polling is not use
+            self.server.lab.used = time.monotonic()
         query = {k: v[0] if len(v) == 1 else v for k, v in parse_qs(url.query, keep_blank_values=True).items()}
         try:
             length = int(self.headers.get('Content-Length') or 0)
@@ -169,7 +216,8 @@ class Handler(BaseHTTPRequestHandler):
         path = unquote(url.path) or '/'
         if path == '/' and given is None and self.command in ('GET', 'HEAD') and self._top_page():
             # B10: a bare / opened as a page (the run page's Lab link) gets the lab's frame, not the page alone
-            return self.send(302, '', extra=[('Location', self.server.lab.home)])
+            # B15: relative, so a prefix in front of the lab (a run page's /toolpage/<PORT>/) is kept
+            return self.send(302, '', extra=[('Location', self.server.lab.home.lstrip('/'))])
         if self.command in ('GET', 'HEAD'):
             if path == '/lab':
                 return self.send(200, frame_html(self.server.lab.adapter.name, token), 'text/html; charset=utf-8', set_cookie,
@@ -275,8 +323,17 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
 
 
 def code_print() -> str:
-    """The print of the lab's own code (lab/*.py): it changes when a fix lands in the lab's checkout."""
-    return ';'.join(f'{p.name}:{p.stat().st_mtime_ns}' for p in sorted((ROOT / 'lab').glob('*.py')))
+    """The print of the lab's own code: it changes when a fix lands in the lab's checkout. B18: every file under lab/
+    and adapters/ (not only lab/*.py: B16 changed only .html/.js), and the checkout's commit."""
+    files = [p for d in ('lab', 'adapters') for p in sorted((ROOT / d).rglob('*'))
+             if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc']
+    marks = [f'{p.relative_to(ROOT)}:{p.stat().st_mtime_ns}' for p in files]
+    try:
+        head = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                              timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        head = ''
+    return ';'.join([head, *marks])
 
 
 def restart_on_code_change(srv: LabServer) -> None:

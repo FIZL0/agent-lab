@@ -59,7 +59,7 @@ document.getElementById('chatx').onclick=()=>chatOpen(false);
 const termb=document.getElementById('termb');let termf=null;
 termb.onclick=async()=>{const on=!side.classList.contains('terming');const old=document.getElementById('termerr');if(old)old.remove();
  if(!on){side.classList.remove('terming');termb.classList.remove('on');if(termf)termf.hidden=true;return;}
- let r;try{r=await (await post('/lab/chat/terminal',{})).json();}catch(e){r={ok:false,out:'The lab did not answer: is it still running?'};}
+ let r;try{r=await (await post('chat/terminal',{})).json();}catch(e){r={ok:false,out:'The lab did not answer: is it still running?'};}
  if(!r.ok){const p=document.createElement('p');p.id='termerr';p.textContent=r.out||'The terminal did not open.';side.insertBefore(p,document.getElementById('lines'));return;}
  if(!termf||termf.dataset.url!==r.url){if(termf)termf.remove();termf=document.createElement('iframe');termf.id='term';termf.title='Terminal';
   termf.dataset.url=r.url;termf.src=r.url;side.insertBefore(termf,document.getElementById('lines'));}
@@ -78,7 +78,7 @@ function part(e){const d=e.ownerDocument;for(let n=e.parentElement;n&&n.nodeType
  const h=d.querySelector('h1,h2');return ((h&&h.innerText.trim())||d.title||'').replace(/\s+/g,' ').slice(0,80);}
 function hook(){const d=fr.contentDocument;if(!d)return;d.addEventListener('click',ev=>{if(!tapping)return;
  ev.preventDefault();ev.stopPropagation();const e=ev.target,r=e.getBoundingClientRect();
- post('/lab/chat/tap',{path:where(e),text:(e.innerText||'').slice(0,200),label:words(e),part:part(e),
+ post('chat/tap',{path:where(e),text:(e.innerText||'').slice(0,200),label:words(e),part:part(e),
   layout:localStorage.labWidth||'',
   rect:{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height)},
   width:fr.contentWindow.innerWidth});tapping=false;tb.classList.remove('on');},true);}
@@ -114,14 +114,14 @@ document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onr
  const said=box.value,sent=pics.slice();if(!said.trim()&&!sent.length)return;box.value='';pics=[];showPics();keepDraft();
  /* Working… from Send until an agent or lab line comes after it; an error when the send does not get through */
  working=true;waitFrom=answers;stateSay('Working…');
- post('/lab/chat/say',{text:said,pictures:sent}).then(r=>{if(!r.ok)throw new Error('the lab answered '+r.status);})
+ post('chat/say',{text:said,pictures:sent}).then(r=>{if(!r.ok)throw new Error('the lab answered '+r.status);})
   .catch(e=>{working=false;box.value=box.value||said;if(!pics.length){pics=sent;showPics();}keepDraft();
    stateSay('Your message was not sent: '+(e&&e.message||e)+'. Is the lab still running?',true);});};
 box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();document.getElementById('say').requestSubmit();}});
-document.getElementById('keep').onclick=()=>post('/lab/chat/keep',{});
+document.getElementById('keep').onclick=()=>post('chat/keep',{});
 /* F27d: the change list: each file the chat changed, with Keep and Remove, and Keep all and Remove all */
 const itemsEl=document.getElementById('items'),changesEl=document.getElementById('changes');let seenItems='';
-async function items(){let l=[];try{l=await (await post('/lab/chat/items',{})).json();}catch(e){return;}
+async function items(){let l=[];try{l=await (await post('chat/items',{})).json();}catch(e){return;}
  const k=JSON.stringify(l);if(k===seenItems)return;seenItems=k;changesEl.hidden=!l.length;
  itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.summary||x.name;
   const fn=document.createElement('small');fn.textContent=x.file||'';s.append(document.createElement('br'),fn);
@@ -130,10 +130,10 @@ async function items(){let l=[];try{l=await (await post('/lab/chat/items',{})).j
   d.append(sm,pre);s.append(d);
   const kb=document.createElement('button'),rb=document.createElement('button');kb.type=rb.type='button';kb.textContent='Keep';rb.textContent='Remove';
   kb.setAttribute('aria-label','Keep '+x.name);rb.setAttribute('aria-label','Remove '+x.name);
-  kb.onclick=()=>post('/lab/chat/keep',{only:[x.path]}).then(items);rb.onclick=()=>post('/lab/chat/remove',{path:x.path}).then(items);
+  kb.onclick=()=>post('chat/keep',{only:[x.path]}).then(items);rb.onclick=()=>post('chat/remove',{path:x.path}).then(items);
   li.append(s,kb,rb);return li;}));}
-document.getElementById('keepall').onclick=()=>post('/lab/chat/keep',{}).then(items);
-document.getElementById('removeall').onclick=()=>{if(confirm('Remove every change the chat made?'))post('/lab/chat/remove',{}).then(items);};
+document.getElementById('keepall').onclick=()=>post('chat/keep',{}).then(items);
+document.getElementById('removeall').onclick=()=>{if(confirm('Remove every change the chat made?'))post('chat/remove',{}).then(items);};
 setInterval(items,2000);items();
 const state=document.createElement('p');state.id='chatstate';state.setAttribute('role','status');state.hidden=true;document.getElementById('lines').appendChild(state);let working=false,waitFrom=0,answers=0,offline=false;
 function stateSay(t,bad){state.textContent=t||'';state.hidden=!t;state.classList.toggle('bad',!!bad);}
@@ -185,7 +185,7 @@ function explainHTML(blocks){
   shut();return h;
 }
 const md=s=>explainHTML(explainBlocks(s));
-let seenLines=-1,seenKey='';async function lines(){try{const l=await (await fetch('/lab/chat/lines')).json();
+let seenLines=-1,seenKey='';async function lines(){try{const l=await (await fetch('chat/lines')).json();
  const k=l.map(x=>x.queued?1:0).join('');
  answers=l.filter(x=>x.who==='agent'||x.who==='lab').length;
  if(offline){offline=false;stateSay(working?'Working…':'');}
@@ -196,7 +196,7 @@ let seenLines=-1,seenKey='';async function lines(){try{const l=await (await fetc
  if(x.who==='person'&&(x.pictures||x.queued)){const d=document.createElement('div');d.className='person'+(x.queued?' queued':'');
   if(x.text){const t=document.createElement('p');t.textContent=x.text;d.append(t);}
   if(x.pictures&&x.pictures.length){const g=document.createElement('div');g.className='pics';
-   g.append(...x.pictures.map((n,i)=>{const a=document.createElement('a'),im=document.createElement('img');a.href=im.src='/lab/chat/picture/'+encodeURIComponent(n);
+   g.append(...x.pictures.map((n,i)=>{const a=document.createElement('a'),im=document.createElement('img');a.href=im.src='chat/picture/'+encodeURIComponent(n);
     a.target='_blank';im.alt='Picture '+(i+1);im.loading='lazy';a.append(im);return a;}));d.append(g);}
   if(x.queued){const q=document.createElement('span');q.className='qtag';q.textContent='Queued: goes with the next turn';d.append(q);}
   return d;}
