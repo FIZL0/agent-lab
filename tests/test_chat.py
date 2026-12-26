@@ -553,5 +553,18 @@ _page = '/runner/lab/chat'
 check(_urljoin(_page, 'chat/say') == '/runner/lab/chat/say' and _urljoin(_page, 'chats') == '/runner/lab/chats',
       'relative addresses stay under the prefix the chat page is served at')
 
+# B21: a terminal opened before any Say has no conversation to continue: it starts a new claude session
+_fb = Path(tempfile.mkdtemp())
+try:
+    (_fb / 'claude').write_text('#!/bin/sh\nif [ "$1" = --continue ]; then echo "No conversation found to continue"; exit 1; fi\n'
+                                'echo "new session $*"\n')
+    (_fb / 'claude').chmod(0o755)
+    _r = subprocess.run(C.TERMINAL, capture_output=True, text=True, timeout=20,
+                        env={**os.environ, 'PATH': f'{_fb}:{os.environ["PATH"]}'})
+    check('new session' in _r.stdout and '--continue' not in _r.stdout.split('new session')[-1],
+          f'with nothing to continue the terminal starts a new claude session: {_r.stdout!r}')
+finally:
+    shutil.rmtree(_fb, ignore_errors=True)
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)
