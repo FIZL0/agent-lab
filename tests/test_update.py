@@ -88,6 +88,24 @@ def main() -> int:
     except SystemExit as e:
         check('--no-update is an option', False, e)
 
+    # T39: a venv with no pip (uv tool, pipx on uv) is upgraded with `uv pip` instead
+    calls = []
+
+    class R:
+        def __init__(self, rc, err=''):
+            self.returncode, self.stderr, self.stdout = rc, err, ''
+
+    def run(cmd, **kw):
+        calls.append(cmd[0])
+        return R(1, 'python: No module named pip') if cmd[0] == sys.executable else R(0)
+    real_run, real_which = update.subprocess.run, update.shutil.which
+    update.subprocess.run, update.shutil.which = run, lambda name: '/usr/bin/uv'
+    try:
+        ok = update.pip_upgrade('v9.9.9', 'file:///x')
+    finally:
+        update.subprocess.run, update.shutil.which = real_run, real_which
+    check('no pip: upgrades with uv pip', ok and calls == [sys.executable, 'uv'], calls)
+
     print('all ok' if not FAILS else f'{len(FAILS)} failed')
     return 1 if FAILS else 0
 
