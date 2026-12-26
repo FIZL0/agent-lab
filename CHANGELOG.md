@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: self-update of a pipx or uv install, whose venv has no pip (T39)
 - Fixed: the Lab opened from the run page's Tools page shows the page once and its chat connects (B15)
 - Added: the lab chat's Changes box says what each change does and shows its diff (F33)
 - Changed: README recommends the self-updating install (D3)
