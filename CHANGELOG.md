@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Compare in the lab chat shows a variation of a page joined from parts (agent-runner's run page), at the frame's own path (T37)
 - Fixed: the Lab opened from the run page's Tools page shows the page once and its chat connects (B15)
 - Added: the lab chat's Changes box says what each change does and shows its diff (F33)
 - Changed: README recommends the self-updating install (D3)
