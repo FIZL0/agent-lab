@@ -110,16 +110,25 @@ def main() -> int:
             screen_until(s, r'(?!)', 1)
             ws_send(s, b'0\r')
         ok, plain = screen_until(s, r'(?i)for\s+shortcuts|no\s+conversation', 30)
-        assert not re.search(r'(?i)no\s+conversation', plain), f'claude --continue found no chat turn: {plain[-400:]!r}'
+        resumed = not re.search(r'(?i)no\s+conversation', plain)
+        if resumed:
+            ask, want = b'Which word did I ask you to remember? Reply with it in capitals glued to 71, like WORD71', r'KIWI71'
+        else:
+            # interactive `claude --continue` does not list `claude -p` turns (seen 2026-12-28, claude 2.x);
+            # the Terminal's fallback (B21) starts a new session, so check typing there
+            print('note: claude --continue did not resume the claude -p chat turn; checking the new session')
+            screen_until(s, r'(?!)', 10)  # its welcome screen animates; let it settle
+            ask, want = b'Reply only with the word PEAR glued to 71, in capitals', r'PEAR71'
         time.sleep(2)
-        ws_send(s, b'0Which word did I ask you to remember? Reply with it in capitals glued to 71, like WORD71')
+        ws_send(s, b'0' + ask)
         time.sleep(1)
         ws_send(s, b'0\r')
-        ok, plain = screen_until(s, r'KIWI71', 180)
+        ok, plain = screen_until(s, want, 180)
         if not ok:
             print('FAIL: claude did not answer what was typed, or lost the chat turn:', repr(plain[-800:]))
             return 1
-        print('ok: typed into the real claude session in the Terminal; it answered and remembered the chat turn')
+        print('ok: typed into the real claude session in the Terminal; it answered'
+              + (' and remembered the chat turn' if resumed else ' (a new session, not the chat\'s turns)'))
         return 0
     finally:
         terms.close()
