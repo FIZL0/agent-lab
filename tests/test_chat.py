@@ -566,5 +566,34 @@ try:
 finally:
     shutil.rmtree(_fb, ignore_errors=True)
 
+# B22: the terminal resumes the chat's Say turns by their session id: `claude --continue` lists no `claude -p`
+# sessions (No conversation found), so it fell back to a new session
+_sb = Path(tempfile.mkdtemp())
+try:
+    (_sb / 'pg').mkdir()
+    (_sb / 'pg' / 'index.html').write_text('<p>hi</p>\n')
+    _log = _sb / 'argv.log'
+    (_sb / 'claude').write_text('#!/bin/sh\necho "$*" >> ' + str(_log) + '\n'
+                                'if [ "$1" = --continue ]; then echo "No conversation found to continue"; exit 1; fi\n'
+                                'echo "session $*"\n')
+    (_sb / 'claude').chmod(0o755)
+    _sp = Adapter(name='sess', page_dir=_sb / 'pg')
+    _sc = C.Chat(_sp, root=_sb, agent=[str(_sb / 'claude'), '-p'])
+    _sc.worktree = _sb
+    _sc.say('one', wait=True)
+    _sc.say('two', wait=True)
+    _said = _log.read_text()
+    _sid = getattr(_sc, 'session', '')
+    check(bool(_sid) and f'--session-id {_sid}' in _said and f'--resume {_sid}' in _said
+          and _said.index('--session-id') < _said.index('--resume'),
+          f'the Say turns are one claude session: {_said!r}')
+    _cmd = _sc.terminal_command() if hasattr(_sc, 'terminal_command') else C.TERMINAL
+    _r = subprocess.run(_cmd, capture_output=True, text=True, timeout=20, cwd=_sb,
+                        env={**os.environ, 'PATH': f'{_sb}:{os.environ["PATH"]}'})
+    check(bool(_sid) and f'--resume {_sid}' in _r.stdout,
+          f'the terminal resumes the Say turns by session id: {_r.stdout!r}')
+finally:
+    shutil.rmtree(_sb, ignore_errors=True)
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)
