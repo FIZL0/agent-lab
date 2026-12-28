@@ -184,6 +184,9 @@ class Chat:
         self.base = ''  # the lab's bare address (http://host:port), set by serve(): lab/sleep.py wants this
         self.token = server.TOKEN  # the lab's token, set by serve()
         self.terminals = Terminals()  # F27c: the session in a ttyd terminal
+        # B22: the Say turns are one claude session of a known id, which the terminal resumes (`--continue` lists no
+        # `claude -p` sessions); empty until the first turn ran
+        self.session = ''
         if self.worktree is not None:
             self.branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=self.worktree, check=False).strip()
             self.point(self.worktree)
@@ -271,6 +274,22 @@ class Chat:
             out.append(str(f))
         return out
 
+    def session_args(self) -> list[str]:
+        """B22: a claude agent's flags for this turn: the first starts session `self.session`, later ones resume it."""
+        if not self.agent or Path(self.agent[0]).name != 'claude':
+            return []
+        if self.session:
+            return ['--resume', self.session]
+        import uuid
+        self.session = str(uuid.uuid4())
+        return ['--session-id', self.session]
+
+    def terminal_command(self) -> list[str]:
+        """B22: the terminal's command: resume the Say turns' session by id, or before any Say, TERMINAL."""
+        if not self.session:
+            return TERMINAL
+        return ['claude', '--resume', self.session, '--permission-mode', 'acceptEdits']
+
     def say(self, said: str, wait: bool = False, pictures=None) -> None:
         # F31: as a run page chat: the pictures are shown in the message (served from
         # /lab/chat/picture/<name>), and a message sent while the agent works is marked queued until its turn starts
@@ -304,9 +323,12 @@ class Chat:
                         return
                 try:
                     wt = self.make_worktree()
-                    r = subprocess.run(self.agent + [self.prompt('\n'.join(asks), taps)], cwd=wt, env=agent_env(),
+                    first = not self.session
+                    r = subprocess.run(self.agent + self.session_args() + [self.prompt('\n'.join(asks), taps)], cwd=wt, env=agent_env(),
                                        capture_output=True, text=True, timeout=1800)
                     out = (r.stdout or '').strip()
+                    if r.returncode and first:  # no session was made: the next turn starts one again
+                        self.session = ''
                     if r.returncode and (r.stderr or '').strip():  # a failed turn says why, beside what it said
                         out = (out + '\n\n' if out else '') + r.stderr.strip()[-2000:]
                     self.add('agent', out or '(no answer)')
@@ -401,7 +423,8 @@ class Chat:
         return got
 
 
-TERMINAL = ['claude', '--continue', '--permission-mode', 'acceptEdits']  # the chat's own session, resumed in a terminal
+# the chat's own session, resumed in a terminal; B21: before any Say there is none to continue, so start a new one
+TERMINAL = ['sh', '-c', 'claude --continue --permission-mode acceptEdits || exec claude --permission-mode acceptEdits']
 
 
 class Terminals:
@@ -411,14 +434,16 @@ class Terminals:
 
     def __init__(self, ttyd: str = 'ttyd', command=None):
         self.ttyd, self.command = ttyd, list(command) if command is not None else TERMINAL
+        self.fixed = command is not None  # a command given here wins over the one open() is given
         self.procs: dict[str, tuple[subprocess.Popen, int]] = {}
         self.lock = threading.Lock()
 
-    def open(self, name: str, cwd: Path) -> dict:
+    def open(self, name: str, cwd: Path, command=None) -> dict:
         """{'ok': True, 'port'} of session `name`'s ttyd, started in `cwd` when it is not up; or {'ok': False, 'out'}."""
         import shutil
         import socket
         import tempfile
+        cmd = list(command) if command is not None and not self.fixed else self.command
         with self.lock:
             p = self.procs.get(name)
             if p and p[0].poll() is None:
@@ -430,7 +455,7 @@ class Terminals:
                 port = s.getsockname()[1]
             err = tempfile.TemporaryFile()
             try:
-                proc = subprocess.Popen([exe, '-W', '-p', str(port), '-i', '127.0.0.1', *self.command], cwd=cwd,
+                proc = subprocess.Popen([exe, '-W', '-p', str(port), '-i', '127.0.0.1', *cmd], cwd=cwd,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
                                         env=agent_env(), start_new_session=True)
             except OSError as e:
@@ -525,7 +550,7 @@ class ChatAdapter(Adapter):
                 return Answer.of_json({'ok': True})
             if path == '/lab/chat/terminal':
                 wt = chat.make_worktree()
-                got = chat.terminals.open(wt.name, wt)
+                got = chat.terminals.open(wt.name, wt, chat.terminal_command())
                 if got['ok']:
                     got['url'] = f'http://127.0.0.1:{got["port"]}/'
                 return Answer.of_json(got)
