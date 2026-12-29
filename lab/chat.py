@@ -188,14 +188,16 @@ def runner_repo(root: Path) -> bool:
 
 
 def runner_command() -> list[str]:
-    """The runner's command: $AGENT_LAB_RUNNER (split like a shell), else `agent-runner` on PATH."""
-    return shlex.split(os.environ.get('AGENT_LAB_RUNNER') or 'agent-runner')
+    """The runner's command: $AGENT_LAB_RUNNER (split like a shell; the runner's adapter sets its default), else none."""
+    return shlex.split(os.environ.get('AGENT_LAB_RUNNER', ''))
 
 
 def runner_file_task(root: Path, title: str, patch: Path, files: list[str], branch: str) -> tuple[bool, str]:
     """File a runner task that applies the kept patch, so the runner lands it; returns (ok, words naming the task)."""
     text = (f'Land the Lab change the person kept: {title}. Apply the patch {patch} '
             f'(kept on lab branch {branch}, which stays until this lands).')
+    if not runner_command():
+        return False, 'no runner command: set AGENT_LAB_RUNNER'
     cmd = runner_command() + ['plan', 'add', 'F', text, '--files', ','.join(files)]
     try:
         r = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=120)

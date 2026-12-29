@@ -27,6 +27,8 @@ import re
 import secrets
 import subprocess
 import sys
+
+os.environ.setdefault('AGENT_LAB_RUNNER', 'agent-runner')  # F39a: the runner command lab/chat.py's Keep files a task with
 from pathlib import Path
 
 from lab.adapter import Adapter, Answer, Request
