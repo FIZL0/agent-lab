@@ -32,15 +32,28 @@ def open_url(bind: str, port: int, path: str, token: str) -> str:
 
 
 def chats_busy(chats) -> bool:
-    """A chat reply is in progress in the chat list (none without --chat)."""
-    return chats is not None and any(c.busy for c in list(chats.chats))
+    """A chat reply, or a set of variations, is in progress in the chat list (none without --chat)."""
+    def at_work(c) -> bool:
+        vs = getattr(c, 'variations', None)
+        return bool(c.busy or (vs is not None and vs.state()['busy']))
+    return chats is not None and any(at_work(c) for c in list(chats.chats))
 
 
-def start_updater(no_update: bool, chats, srv, env=None, **kw):
-    """F26: the update check, unless switched off; it upgrades and restarts only when no chat is busy."""
+def start_updater(no_update: bool, chats, srv, env=None, save=None, **kw):
+    """F26: the update check, unless switched off; it upgrades and restarts only when no chat is busy. `save()` keeps
+    the chats before the restart."""
     if no_update or update.off(env):
         return None
-    return update.Updater(busy=lambda: chats_busy(chats), before_restart=srv.server_close, **kw).start()
+
+    def before() -> None:
+        if save is not None:
+            try:
+                save()
+            except Exception as e:  # the restart goes on: the last regular save stands
+                print(f'lab: cannot save chats: {e}', file=sys.stderr, flush=True)
+        srv.server_close()
+
+    return update.Updater(busy=lambda: chats_busy(chats), before_restart=before, **kw).start()
 
 
 def main(argv: list[str]) -> int:
@@ -93,8 +106,10 @@ def main(argv: list[str]) -> int:
     if chats is not None and a.state:  # before the restart watchers start, so a restart cannot cut it short
         lab_labs.restore_chats(chats, a.state / 'chats.json')  # F35: the saved Lab's chats and their changes
         lab_labs.prune_worktrees(chats)
-    server.restart_on_code_change(srv)  # B11: a fix merged into the lab's checkout goes live by itself
-    start_updater(a.no_update, chats, srv)  # F26: new releases go live by themselves, between chat replies
+    save = (lambda: lab_labs.save_chats(chats, a.state / 'chats.json')) if chats is not None and a.state else None
+    # B11: a fix merged into the lab's checkout goes live by itself, once no chat's agent is at work
+    server.restart_on_code_change(srv, busy=lambda: chats_busy(chats), save=save)
+    start_updater(a.no_update, chats, srv, save=save)  # F26: new releases go live by themselves, between chat replies
     url = open_url(a.bind, srv.server_address[1], path, a.token)
     print(('lab chat: ' if a.chat else 'lab: ') + url, flush=True)
     if a.state or a.idle:

@@ -139,6 +139,11 @@ class ViewAdapter(Adapter):
     def example(self):
         return self.inner.example()
 
+    def hold(self) -> bool:
+        """The lab's reload waits while the inner adapter says so."""
+        hold = getattr(self.inner, 'hold', None)
+        return bool(hold and hold())
+
     def answer(self, request: Request) -> Answer | None:
         method, path = request.method.upper(), request.path
         if path == '/lab/view.js' and method == 'GET':

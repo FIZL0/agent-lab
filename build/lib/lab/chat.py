@@ -9,14 +9,16 @@
 
 - The chat is a dark sidebar whose colours and fonts are the project's own tokens (lab/chat_style.py), opened and closed by the Chat button in the lab's bar; closed at first on a narrow window. Its mic puts spoken words
   in the box, as the run page's does.
-- Tap: switch on "tap", tap an element on the page, and the chat says it in plain words (`Tapped: "Send" on the Phone
-  layout of Needs you`); the agent gets where it is too (a selector path, its text, its box) and the page width.
+- Terminal: with a claude agent and ttyd here, the chat is Claude Code itself in the lab worktree (kept running in tmux
+  where there is one); a pick, an attached file and dictation go into its prompt. The Terminal button gives the plain chat.
+- At the phone width the mouse is a finger in the frame: a drag scrolls, nothing hovers (lab/chat.html).
 - Pick: switch on "Pick", point at the page (the element under the pointer is outlined with its size) and click; the
   element goes in the chat as a chip ("the Needs you card"), and the agent gets its selector, styles and a crop
   screenshot (lab/inspect_pick.py).
 - Say: what you write (with the tapped elements) goes to an agent (`claude -p`) working in a lab worktree of the
-  project (a git worktree on a lab/* branch); the lab then shows that worktree's page, so the page reloads when the
-  agent edits it.
+  project (a git worktree on a lab/* branch); the lab then shows that worktree's page, which reloads once at the end
+  of the agent's turn, not at each edit.
+- Changes: a tab beside Chat lists what each message changed, file by file; a reply that changed files links to it.
 - View: the chat page tells the lab what the person's frame shows (lab/view.js), and the prompt gives the agent that
   screen and `python3 -m lab.view` to see it in its own headless browser: screenshots, and recordings of a tap.
 - Keep it: commits the change on the lab branch and saves it as a patch. Filing a task that applies it is the
@@ -39,9 +41,11 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -67,6 +71,27 @@ def agent_env() -> dict:
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join([str(ROOT)] + [p for p in env.get('PYTHONPATH', '').split(os.pathsep) if p])
     return env
+
+
+TURN = 1800  # s an agent's turn may take
+STREAM = ['--output-format', 'stream-json', '--verbose']  # a claude agent's events, one JSON object a line
+CONTROL = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]')  # not for a terminal: the agent's words are text
+
+
+def step_words(tool: str, given) -> str:
+    """A tool the agent uses, in a few plain words: 'Editing chat.html', 'Searching for "x"'."""
+    given = given if isinstance(given, dict) else {}
+    file = Path(str(given.get('file_path') or given.get('notebook_path') or '')).name
+    doing = {'Read': 'Reading', 'Edit': 'Editing', 'MultiEdit': 'Editing', 'NotebookEdit': 'Editing', 'Write': 'Writing'}
+    if tool in doing and file:
+        return f'{doing[tool]} {file}'
+    if tool == 'Bash':
+        return str(given.get('description') or '') or 'Running ' + str(given.get('command') or 'a command')[:120]
+    if tool in ('Grep', 'Glob'):
+        return f'Searching for "{given.get("pattern", "")}"'
+    if tool in ('Agent', 'Task'):
+        return 'Started a helper: ' + str(given.get('description') or '')
+    return f'Using {tool}'
 
 
 CHAT_HTML = Path(__file__).resolve().parent / 'chat.html'
@@ -157,6 +182,57 @@ def change_summary(kind: str, diff: str) -> str:
     return '; '.join(said[:3])
 
 
+def runner_repo(root: Path) -> bool:
+    """A repo worked by a task runner: it has a runner.toml (the adapter's own file_task still goes first)."""
+    return (Path(root) / 'runner.toml').is_file()
+
+
+def runner_command() -> list[str]:
+    """The runner's command: $AGENT_LAB_RUNNER (split like a shell; the runner's adapter sets its default), else none."""
+    return shlex.split(os.environ.get('AGENT_LAB_RUNNER', ''))
+
+
+def runner_file_task(root: Path, title: str, patch: Path, files: list[str], branch: str) -> tuple[bool, str]:
+    """File a runner task that applies the kept patch, so the runner lands it; returns (ok, words naming the task)."""
+    text = (f'Land the Lab change the person kept: {title}. Apply the patch {patch} '
+            f'(kept on lab branch {branch}, which stays until this lands).')
+    if not runner_command():
+        return False, 'no runner command: set AGENT_LAB_RUNNER'
+    cmd = runner_command() + ['plan', 'add', 'F', text, '--files', ','.join(files)]
+    try:
+        r = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, f'{type(e).__name__}: {e}'
+    said = (r.stdout + r.stderr).strip()
+    if r.returncode != 0:
+        return False, said or f'exit {r.returncode}'
+    m = re.search(r'\b[A-Z]\d+[a-z]*\b', r.stdout)
+    tid = m.group(0) if m else ''
+    return True, (f'filed task {tid} to land it' if tid else f'filed a task to land it ({said})') + \
+        f'; committed on {branch}, patch at {patch}'
+
+
+def record_kept(place: Path, branch: str, patch: Path, files: list[str]) -> None:
+    """Note a kept lab branch and patch in kept.json, so no cleanup removes them before the change lands."""
+    f = Path(place) / 'kept.json'
+    try:
+        got = json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        got = []
+    got.append({'branch': branch, 'patch': str(patch), 'files': files, 'at': time.strftime('%Y-%m-%d %H:%M:%S')})
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(got, indent=1), encoding='utf-8')
+
+
+def kept_paths(place: Path) -> tuple[set[str], set[str]]:
+    """The kept (branches, patches) under a project's lab place: a cleanup must leave these alone."""
+    try:
+        got = json.loads((Path(place) / 'kept.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return set(), set()
+    return {k.get('branch', '') for k in got} - {''}, {k.get('patch', '') for k in got} - {''}
+
+
 def project_root(adapter: Adapter) -> Path:
     """The project's git checkout: the adapter's chat_root(), else the checkout holding its page_dir."""
     if hasattr(adapter, 'chat_root'):
@@ -175,6 +251,8 @@ class Chat:
         self.taps: list[str] = []
         self.lock = threading.Lock()
         self.busy = False
+        self.editing = False  # an agent's turn is running: the frame does not reload until it ends
+        self.turns: list[dict] = []  # what each turn changed: {id, asked, at, files}, for the Changes tab
         self.waiting: list[str] = []
         self.queued: list[dict] = []  # the person's lines not yet given to the agent
         self.agent = list(agent) if agent is not None else AGENT
@@ -187,6 +265,8 @@ class Chat:
         # B22: the Say turns are one claude session of a known id, which the terminal resumes (`--continue` lists no
         # `claude -p` sessions); empty until the first turn ran
         self.session = ''
+        self.since = 0.0  # when the turn at work started
+        self.steps: list[str] = []  # what its agent did so far, a few words each
         if self.worktree is not None:
             self.branch = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=self.worktree, check=False).strip()
             self.point(self.worktree)
@@ -212,9 +292,9 @@ class Chat:
         else:
             self.adapter.page_dir = Path(wt) / self.page_rel
 
-    def add(self, who: str, text: str) -> None:
+    def add(self, who: str, text: str, **more) -> None:
         with self.lock:
-            self.lines.append({'who': who, 'text': text, 'at': int(time.time())})
+            self.lines.append({'who': who, 'text': text, 'at': int(time.time()), **more})
 
     def tap(self, t: dict) -> str:
         """A tap: the person sees it in plain words; the selector detail goes only to the agent's prompt."""
@@ -285,60 +365,293 @@ class Chat:
         return ['--session-id', self.session]
 
     def terminal_command(self) -> list[str]:
-        """B22: the terminal's command: resume the Say turns' session by id, or before any Say, TERMINAL."""
-        if not self.session:
-            return TERMINAL
-        return ['claude', '--resume', self.session, '--permission-mode', 'acceptEdits']
+        """B22: the terminal's command: resume the Say turns' session by id, or before any Say, TERMINAL. While a turn
+        is at work the session is that turn's: the terminal follows its work instead."""
+        if self.busy:
+            self.write_log('')  # so it is there to follow
+            return ['tail', '-n', '+1', '-F', str(self.log())]
+        if not self.claude():
+            return TERMINAL if not self.session else ['claude', '--resume', self.session, '--permission-mode', 'acceptEdits']
+        if not self.session:  # named before it starts, so a closed terminal, or a Say, goes on with the same session
+            import uuid
+            self.session = str(uuid.uuid4())
+        flags = [a for a in self.agent[1:] if a not in ('-p', '--print')]
+        if not any(a.startswith('--permission-mode') for a in flags):
+            flags += ['--permission-mode', 'acceptEdits']
+        return ['sh', '-c', 'c=$1 s=$2; shift 2; "$c" --resume "$s" "$@" || exec "$c" --session-id "$s" "$@"', 'claude',
+                self.agent[0], self.session, *flags, '--append-system-prompt', self.terminal_brief()]
 
-    def say(self, said: str, wait: bool = False, pictures=None) -> None:
-        # F31: as a run page chat: the pictures are shown in the message (served from
-        # /lab/chat/picture/<name>), and a message sent while the agent works is marked queued until its turn starts
-        files = self.save_pictures(pictures)
+    def claude(self) -> bool:
+        return bool(self.agent) and Path(self.agent[0]).name == 'claude'
+
+    def has_terminal(self) -> bool:
+        """Claude Code itself can be the chat: its agent is claude and this machine has ttyd."""
+        import shutil
+        return self.claude() and bool(shutil.which(self.terminals.ttyd))
+
+    def terminal_brief(self) -> str:
+        """What Claude Code in the terminal knows of the lab, as prompt() tells a Say turn."""
+        if hasattr(self.adapter, 'chat_brief'):
+            brief = self.adapter.chat_brief()
+        else:
+            brief = ('You edit the page in this checkout: only files under ' + ', '.join(p + '/' for p in self.paths()) + '.')
+        brief += (' The person sees the page in a frame beside this terminal; it reloads by itself after an edit. '
+                  '"[Picked NAME: FILE]" in a message is a part of the page they pointed at, and "[Attached: FILE]" a file '
+                  'they sent: read FILE.')
+        if self.url and getattr(self, 'view', None) is not None:
+            brief += (f' To see the page as they do (from this folder, as is: no cd): `python3 -m lab.view {self.url} screen` '
+                      f'says what their frame shows, `python3 -m lab.view {self.url} shot` takes a screenshot of it '
+                      f'(`--tap SEL` taps first): look at the file it prints, and take one again after an edit.')
+        return brief
+
+    def end_terminal(self) -> None:
+        """Stop this chat's terminal and the Claude Code in it; its session can be resumed."""
+        self.terminals.close()
+        if self.worktree is not None:
+            tmux_end(self.worktree)
+
+    def save_files(self, files) -> list[str]:
+        """Files attached to a message ({'name', 'data': a data: URL}), saved under place()/files; their paths."""
+        out = []
+        for i, f in enumerate(list(files or [])[:8]):
+            if not isinstance(f, dict):
+                continue
+            m = re.match(r'data:[^,]*;base64,(.*)$', str(f.get('data', '')), re.S)
+            if not m:
+                continue
+            try:
+                raw = base64.b64decode(m.group(1), validate=True)
+            except ValueError:
+                continue
+            name = re.sub(r'[^\w.-]+', '_', Path(str(f.get('name') or '')).name).lstrip('.')[-80:] or 'file'
+            at = self.place() / 'files'
+            at.mkdir(parents=True, exist_ok=True)
+            to = at / f'{time.strftime("%Y%m%d-%H%M%S")}-{i}-{hashlib.sha256(raw).hexdigest()[:8]}-{name}'
+            to.write_bytes(raw)
+            out.append(str(to))
+        return out
+
+    def person_line(self, said: str, pictures=None, files=None) -> dict:
+        """The person's message as a chat line; what is attached is saved, and named in it (F31: the pictures are shown
+        in the message, served from /lab/chat/picture/<name>)."""
         line = {'who': 'person', 'text': said, 'at': int(time.time())}
-        if files:
-            line['pictures'] = [Path(f).name for f in files]
+        for kind, saved in (('pictures', self.save_pictures(pictures)), ('files', self.save_files(files))):
+            if saved:
+                line[kind] = [Path(f).name for f in saved]
+        return line
+
+    def attached(self, line: dict) -> list[str]:
+        """What the agent is told of a message's attachments: where each one is."""
+        return ([f'A picture the person attached (read it): {self.place() / "pictures" / n}' for n in line.get('pictures') or []] +
+                [f'A file the person attached (read it): {self.place() / "files" / n}' for n in line.get('files') or []])
+
+    def log(self) -> Path:
+        """The turns' work as it happens, for the terminal to follow."""
+        return self.place() / 'work' / f'{self.worktree.name if self.worktree else "chat"}.log'
+
+    def step(self, words: str, full: str = '') -> None:
+        """One thing the agent does or says: kept short for the chat (status()), whole in the log."""
+        short = ' '.join(CONTROL.sub('', words).split())[:160]
+        if not short:
+            return
         with self.lock:
-            self.taps.extend(f'A picture the person attached (read it): {f}' for f in files)
-            if files and not said.strip():
-                said = '(see the attached pictures)'
-            self.lines.append(line)
-            self.waiting.append(said)
-            self.queued.append(line)
+            self.steps.append(short)
+            del self.steps[:-50]
+        text = f'\n\x1b[1m●\x1b[0m {CONTROL.sub("", full).strip()}\n' if full else f'  \x1b[2m⎿ {short}\x1b[0m\n'
+        self.write_log(text)
+
+    def write_log(self, text: str) -> None:
+        try:
+            self.log().parent.mkdir(parents=True, exist_ok=True)
+            with open(self.log(), 'a', encoding='utf-8') as f:
+                f.write(text)
+        except OSError:  # the log is only to watch: the turn goes on without it
+            pass
+
+    def status(self) -> dict:
+        """What is being worked on now: `busy` (a turn, or variations being made), `live` (a turn the terminal can
+        follow), when it started, its last steps, and the lab's clock."""
+        with self.lock:
+            busy, since, steps = self.busy, self.since, self.steps[-12:]
+        got = {'busy': busy, 'live': busy, 'since': since if busy else 0, 'now': time.time(), 'steps': steps if busy else [],
+               'terminal': self.has_terminal(), 'term': self.terminals.key(self.worktree.name) if self.worktree else ''}
+        vs = getattr(self, 'variations', None)
+        making = [v['name'] for v in vs.state()['items'] if v['state'] == 'making'] if vs is not None and not busy else []
+        if making:
+            got.update(busy=True, steps=[f'Making variation{"s" if len(making) > 1 else ""} {", ".join(making)}'])
+        return got
+
+    def heard(self, line: str, got: dict, stream: bool) -> None:
+        """One line of the agent's output, as it comes: a claude agent's event (what it says, the tool it uses, its
+        final answer), or plain words."""
+        try:
+            e = json.loads(line) if stream and line.lstrip().startswith('{') else None
+        except ValueError:
+            e = None
+        if not isinstance(e, dict) or 'type' not in e:
+            got['plain'].append(line)
+            self.step(line, line)
+            return
+        if e['type'] == 'result':
+            if isinstance(e.get('result'), str) and e['result'].strip():
+                got['result'] = e['result'].strip()
+            elif e.get('errors'):
+                got['result'] = '; '.join(str(x) for x in e['errors'])
+        if e['type'] != 'assistant':
+            return
+        content = (e.get('message') or {}).get('content')
+        for b in content if isinstance(content, list) else []:
+            if b.get('type') == 'text' and str(b.get('text') or '').strip():
+                self.step(b['text'], b['text'])
+                if not e.get('parent_tool_use_id'):  # its own words, not a helper's
+                    got['said'] = b['text'].strip()
+            elif b.get('type') == 'tool_use':
+                self.step(step_words(str(b.get('name') or ''), b.get('input')))
+
+    def run_agent(self, ask: str, wt: Path) -> tuple[int, str, str, bool]:
+        """One agent turn in wt: (its exit code, its answer, what it said on stderr, whether it ran out of time).
+        A claude agent is asked for its events, so the chat and the terminal show its work while it runs."""
+        stream = (bool(self.agent) and Path(self.agent[0]).name == 'claude' and '-p' in self.agent and
+                  not any(str(a).startswith('--output-format') for a in self.agent))
+        got: dict = {'plain': []}
+        with tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(self.agent + (STREAM if stream else []) + self.session_args() + [ask], cwd=wt,
+                                    env=agent_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                                    text=True, encoding='utf-8', errors='replace')
+
+            def read() -> None:
+                for line in proc.stdout:
+                    self.heard(line, got, stream)
+
+            t = threading.Thread(target=read, name='lab-agent-out', daemon=True)
+            t.start()
+            late = False
+            try:
+                proc.wait(TURN)
+            except subprocess.TimeoutExpired:
+                late = True
+                proc.kill()
+                proc.wait()
+            t.join(5)  # not for ever: something the agent left running may hold its output open
+            err.seek(0)
+            why = err.read().decode('utf-8', 'replace').strip()
+        if late:
+            why = f'Stopped: this turn took over {TURN // 60} minutes. Send a message to go on from here.'
+        out = got.get('result') or ''.join(got['plain']).strip() or got.get('said', '')
+        return proc.returncode, out, why, late
+
+    def say(self, said: str, wait: bool = False, pictures=None, files=None) -> None:
+        self.put([self.person_line(said, pictures, files)], wait)
+
+    def again(self) -> bool:
+        """Send again: the last messages, when nothing answered them (the lab stopped in the middle of their turn)."""
+        with self.lock:
             if self.busy:
-                line['queued'] = True
+                return False
+            asks = []
+            for ln in reversed(self.lines):
+                if ln['who'] == 'person':
+                    asks.insert(0, ln)
+                elif ln['who'] not in ('tap', 'pick'):
+                    break
+            self.lines[:] = [ln for ln in self.lines if not any(ln is a for a in asks)]
+        for ln in asks:
+            ln['at'] = int(time.time())
+        if asks:
+            self.put(asks)
+        return bool(asks)
+
+    def put(self, lines: list[dict], wait: bool = False) -> None:
+        """Give the person's lines to the agent. F31: a message sent while it works is marked queued until its turn."""
+        with self.lock:
+            for line in lines:
+                said, given = line['text'], self.attached(line)
+                self.taps.extend(given)
+                if given and not said.strip():
+                    said = '(see the attached files)' if line.get('files') else '(see the attached pictures)'
+                self.lines.append(line)
+                self.waiting.append(said)
+                self.queued.append(line)
+                if self.busy:
+                    line['queued'] = True
+            if self.busy:
                 return
-            self.busy = True
+            self.busy, self.since, self.steps = True, time.time(), []
 
         def go() -> None:
+            turned = False
             while True:
                 with self.lock:  # every message and tap so far goes in this turn; later ones in the next
                     asks, taps = self.waiting[:], self.taps[:]
                     self.waiting.clear()
                     del self.taps[:len(taps)]
-                    for ln in self.queued:  # their turn starts: no longer queued
-                        ln.pop('queued', None)
+                    for ln in self.queued:  # their turn starts: no longer queued, and under the reply that came before
+                        if ln.pop('queued', None):
+                            self.lines[:] = [x for x in self.lines if x is not ln] + [ln]
                     self.queued.clear()
                     if not asks:
                         self.busy = False
                         return
+                    self.since, self.steps = time.time(), []
+                if turned:  # a queued message comes next: let the frame show the last turn's edits first
+                    time.sleep(3 * server.LOOK)
+                turned = self.editing = True
+                before = ''
                 try:
                     wt = self.make_worktree()
-                    first = not self.session
-                    r = subprocess.run(self.agent + self.session_args() + [self.prompt('\n'.join(asks), taps)], cwd=wt, env=agent_env(),
-                                       capture_output=True, text=True, timeout=1800)
-                    out = (r.stdout or '').strip()
-                    if r.returncode and first:  # no session was made: the next turn starts one again
+                    before = self.tree()
+                    self.write_log('\n\x1b[7m You \x1b[0m ' + CONTROL.sub('', '\n'.join(asks)).strip() + '\n')
+                    tmux_end(wt)  # one claude at a time on the session: the terminal opens it again after this turn
+                    first, ask = not self.session, self.prompt('\n'.join(asks), taps)
+                    code, out, why, late = self.run_agent(ask, wt)
+                    if code and not first and 'No conversation found' in out + why:  # its session is gone: a new one
+                        self.session, first = '', True
+                        code, out, why, late = self.run_agent(ask, wt)
+                    if code and first and not late:  # no session was made: the next turn starts one again
                         self.session = ''
-                    if r.returncode and (r.stderr or '').strip():  # a failed turn says why, beside what it said
-                        out = (out + '\n\n' if out else '') + r.stderr.strip()[-2000:]
-                    self.add('agent', out or '(no answer)')
+                    if code and why:  # a failed turn says why, beside what it said
+                        out = (out + '\n\n' if out else '') + why[-2000:]
+                    self.add('agent', out or '(no answer)', **self.turn_changes(before, asks))
                 except Exception as e:  # shown in the chat, the lab goes on
-                    self.add('lab', f'The agent did not run: {e}')
+                    self.add('lab', f'The agent did not run: {e}', **self.turn_changes(before, asks))
+                finally:
+                    self.editing = False
 
         t = threading.Thread(target=go, name='lab-agent', daemon=True)
         t.start()
         if wait:
             t.join()
+
+    def tree(self) -> str:
+        """The git tree of the page files as they are in the lab worktree now, taken through an index of its own; ''
+        when git cannot say."""
+        index = self.place() / f'.turn-{os.getpid()}-{threading.get_ident()}'
+        env = dict(os.environ, GIT_INDEX_FILE=str(index))
+
+        def g(*args) -> str:
+            return subprocess.run(['git', *args], cwd=self.worktree, env=env, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+        try:
+            index.parent.mkdir(parents=True, exist_ok=True)
+            g('read-tree', 'HEAD')
+            g('add', '-A', '--', *self.paths())
+            return g('write-tree')
+        except (OSError, subprocess.SubprocessError):
+            return ''
+        finally:
+            index.unlink(missing_ok=True)
+
+    def turn_changes(self, before: str, asks: list[str]) -> dict:
+        """Keep what this turn changed since the tree `before`, under the messages it answers; returns what its chat
+        line says of it ({turn, changed}), or {} when it changed nothing."""
+        after = self.tree() if before else ''
+        files = self.described(before, after) if after and after != before else []
+        if not files:
+            return {}
+        with self.lock:
+            n = len(self.turns) + 1
+            self.turns.append({'id': n, 'asked': '\n'.join(asks), 'at': int(time.time()), 'files': files})
+        return {'turn': n, 'changed': len(files)}
 
     def changed(self) -> list[str]:
         """The files the lab changed, staged, one path each (new folders and renames as their files)."""
@@ -350,9 +663,11 @@ class Chat:
 
     def items(self) -> list[dict]:
         """F27d: the change list: each file the chat's changes made, changed or removed in the lab worktree, in plain words."""
-        if not self.changed():
-            return []
-        out = git('diff', '--cached', '--name-status', '--no-renames', cwd=self.worktree, check=False)
+        return self.described('--cached') if self.changed() else []
+
+    def described(self, *which: str) -> list[dict]:
+        """Each file of `git diff <which>`, in plain words, with its diff."""
+        out = git('diff', *which, '--name-status', '--no-renames', cwd=self.worktree, check=False)
         got = []
         for ln in out.splitlines():
             st, _, path = ln.partition('\t')
@@ -360,7 +675,7 @@ class Chat:
                 continue
             kind = {'A': 'new', 'D': 'removed'}.get(st[:1], 'changed')
             word = {'new': 'New file', 'removed': 'Removed file', 'changed': 'Changed file'}[kind]
-            diff = git('diff', '--cached', '--no-renames', '--', path, cwd=self.worktree, check=False)
+            diff = git('diff', *which, '--no-renames', '--', path, cwd=self.worktree, check=False)
             got.append({'path': path, 'kind': kind, 'name': f'{word}: {Path(path).name} (in {Path(path).parent.as_posix()})',
                         'summary': change_summary(kind, diff), 'file': f'{Path(path).name} (in {Path(path).parent.as_posix()})',
                         'diff': diff[:20000]})
@@ -409,22 +724,90 @@ class Chat:
         out.write_text(patch, encoding='utf-8')
         branch = self.branch or 'lab'
         got = {'ok': True, 'files': files, 'patch': str(out), 'said': '', 'filed': False}
-        if hasattr(self.adapter, 'file_task'):
+        record_kept(self.place(), branch, out, files)  # never cleaned up before the change lands
+        filer = getattr(self.adapter, 'file_task', None)
+        if filer is None and runner_repo(self.root):
+            filer = lambda t, p, f, b: runner_file_task(self.root, t, p, f, b)  # noqa: E731
+        if filer is not None:
             try:
-                ok, said_back = self.adapter.file_task(title, out, files, branch)
+                ok, said_back = filer(title, out, files, branch)
             except Exception as e:  # shown in the chat; the commit and patch are kept
                 ok, said_back = False, f'{type(e).__name__}: {e}'
             got.update(said=said_back, filed=bool(ok))  # ok: kept (committed, patch saved); filed: the task too
             self.add('lab', f'Kept: {said_back}' if ok else f'Committed on {branch} and saved {out}, '
                                                              f'but filing the task failed: {said_back}')
-        else:
-            got['said'] = f'committed on {branch}, patch saved at {out}'
-            self.add('lab', f'Kept: {got["said"]}')
+        else:  # F39b: a plain repo: put the change into the project's checked-out branch
+            where, ok = apply_kept(self.root, wt, out)
+            got.update(said=f'{where}; patch saved at {out}', applied=ok)
+            self.add('lab', f'Kept: {got["said"]}' if ok else f'Committed on {branch} and saved {out}, '
+                                                              f'but applying it failed: {where}')
         return got
+
+
+def apply_kept(root: Path, wt: Path, patch: Path) -> tuple[str, bool]:
+    """F39b: apply the kept commit (the worktree's HEAD) to the project's checked-out branch: cherry-pick it; with
+    uncommitted edits there, or on a conflict, apply the patch to the working tree instead. Returns (words, ok)."""
+    head = git('rev-parse', 'HEAD', cwd=wt).strip()
+    on = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=root, check=False).strip() or 'the checkout'
+    dirty = bool(git('status', '--porcelain', '-uno', cwd=root, check=False).strip())
+    why = 'it has uncommitted edits'
+    if not dirty:
+        r = subprocess.run(['git', 'cherry-pick', head], cwd=root, capture_output=True, text=True)
+        if r.returncode == 0:
+            return f'committed to your branch {on}', True
+        git('cherry-pick', '--abort', cwd=root, check=False)
+        why = 'committing it there conflicted'
+    for three in ([], ['--3way']):
+        r = subprocess.run(['git', 'apply', *three, str(patch)], cwd=root, capture_output=True, text=True)
+        if r.returncode == 0:
+            return (f'put into your files on {on} as uncommitted edits, not committed, because {why}'
+                    + (' (check the conflict marks)' if three and 'conflict' in r.stderr.lower() else '')), True
+    return f'{why}, and the patch did not apply to your files: {(r.stderr or r.stdout).strip()}', False
 
 
 # the chat's own session, resumed in a terminal; B21: before any Say there is none to continue, so start a new one
 TERMINAL = ['sh', '-c', 'claude --continue --permission-mode acceptEdits || exec claude --permission-mode acceptEdits']
+
+# the ttyd page: the chat's own ground and size, and no "leave this page?" when the frame changes
+LOOK = ['-t', 'fontSize=13', '-t', 'disableLeaveAlert=true', '-t', 'theme={"background":"#1f1e1d","foreground":"#f3f1ea"}']
+
+
+# Claude Code in the terminal runs in tmux (a server of the lab's own), so it works on while the page is closed or
+# reloads, and when the lab restarts. Without tmux it runs in ttyd itself, and ends with the page.
+TMUX = ['tmux', '-u', '-L', 'agent-lab', '-f', '/dev/null']
+
+
+def tmux_name(cwd: Path) -> str:
+    return re.sub(r'[^\w-]', '-', Path(cwd).name) + '-' + hashlib.sha256(str(cwd).encode()).hexdigest()[:6]
+
+
+def in_tmux(cwd: Path, cmd: list[str]) -> list[str]:
+    """This command in cwd's tmux session, or that session as it is when it runs already; `cmd` with no tmux here."""
+    import shutil
+    if not shutil.which('tmux'):
+        return cmd
+    options = ['set', '-g', 'status', 'off', ';', 'set', '-g', 'mouse', 'on', ';', 'set', '-sg', 'escape-time', '10', ';',
+               'set', '-g', 'default-terminal', 'tmux-256color', ';', 'set', '-g', 'history-limit', '20000', ';',
+               'set', '-g', 'window-size', 'latest', ';', 'set', '-as', 'terminal-features', ',xterm*:RGB', ';']
+    return [*TMUX, 'start-server', ';', *options, 'new-session', '-A', '-s', tmux_name(cwd), '-c', str(cwd),
+            '-e', 'PYTHONPATH=' + agent_env()['PYTHONPATH'], *cmd]
+
+
+def tmux_say(*args) -> str:
+    try:
+        return subprocess.run([*TMUX, *args], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):  # no tmux: nothing runs in it
+        return ''
+
+
+def tmux_end(cwd: Path) -> None:
+    tmux_say('kill-session', '-t', '=' + tmux_name(cwd))
+
+
+def tmux_working(cwd: Path, seconds: float = 60) -> bool:
+    """Its terminal wrote something in the last `seconds`: Claude Code is at work there."""
+    at = tmux_say('display-message', '-p', '-t', '=' + tmux_name(cwd) + ':', '#{window_activity}')
+    return at.isdigit() and time.time() - int(at) < seconds
 
 
 class Terminals:
@@ -436,28 +819,40 @@ class Terminals:
         self.ttyd, self.command = ttyd, list(command) if command is not None else TERMINAL
         self.fixed = command is not None  # a command given here wins over the one open() is given
         self.procs: dict[str, tuple[subprocess.Popen, int]] = {}
+        self.runs: dict[str, tuple[list[str], str]] = {}  # each one's command, and its key in server.TTYS
         self.lock = threading.Lock()
 
-    def open(self, name: str, cwd: Path, command=None) -> dict:
-        """{'ok': True, 'port'} of session `name`'s ttyd, started in `cwd` when it is not up; or {'ok': False, 'out'}."""
+    def key(self, name: str) -> str:
+        """The key of session `name`'s ttyd while it is up, else ''."""
+        p = self.procs.get(name)
+        return self.runs[name][1] if p and p[0].poll() is None and name in self.runs else ''
+
+    def open(self, name: str, cwd: Path, command=None, write: bool = True, keep: bool = False) -> dict:
+        """{'ok': True, 'port', 'key'} of session `name`'s ttyd, started in `cwd` when it is not up or runs another
+        command; or {'ok': False, 'out'}. `write`: it takes typing; `keep`: it runs on with no page open (in_tmux).
+        The key is its address in the lab (server.TTYS)."""
         import shutil
         import socket
-        import tempfile
         cmd = list(command) if command is not None and not self.fixed else self.command
         with self.lock:
-            p = self.procs.get(name)
+            p, (was, key) = self.procs.get(name), self.runs.get(name, ([], ''))
             if p and p[0].poll() is None:
-                return {'ok': True, 'port': p[1]}
+                if was == cmd:
+                    return {'ok': True, 'port': p[1], 'key': key}
+                p[0].terminate()
+            server.TTYS.pop(key, None)
             exe = shutil.which(self.ttyd)
             if not exe:
                 return {'ok': False, 'out': 'The terminal needs ttyd, which this machine lacks: install its ttyd package.'}
             with socket.create_server(('127.0.0.1', 0)) as s:
                 port = s.getsockname()[1]
             err = tempfile.TemporaryFile()
+            run = in_tmux(cwd, cmd) if keep and not self.fixed else cmd
+            env = {k: v for k, v in agent_env().items() if k not in ('TMUX', 'TMUX_PANE')}  # the lab may run in one itself
             try:
-                proc = subprocess.Popen([exe, '-W', '-p', str(port), '-i', '127.0.0.1', *cmd], cwd=cwd,
+                proc = subprocess.Popen([exe, *(['-W'] if write else []), '-p', str(port), '-i', '127.0.0.1', *LOOK, *run], cwd=cwd,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                        env=agent_env(), start_new_session=True)
+                                        env=env, start_new_session=True)
             except OSError as e:
                 err.close()
                 return {'ok': False, 'out': f'ttyd did not start: {e}'}
@@ -476,10 +871,14 @@ class Terminals:
                         break
                     time.sleep(0.05)
             err.close()
-            self.procs[name] = (proc, port)
-            return {'ok': True, 'port': port}
+            key = secrets.token_urlsafe(18)
+            self.procs[name], self.runs[name] = (proc, port), (cmd, key)
+            server.TTYS[key] = port
+            return {'ok': True, 'port': port, 'key': key}
 
     def close(self) -> None:
+        for _, key in self.runs.values():
+            server.TTYS.pop(key, None)
         for proc, _ in list(self.procs.values()):
             if proc.poll() is None:
                 proc.terminate()
@@ -517,6 +916,10 @@ class ChatAdapter(Adapter):
     def example(self):
         return self.inner.example()
 
+    def hold(self) -> bool:
+        """The agent is mid-edit: the frame waits for the end of its turn."""
+        return self.chat.editing
+
     def answer(self, request: Request) -> Answer | None:
         method, path, chat = request.method.upper(), request.path, self.chat
         if method == 'GET' and path == '/lab/chat':
@@ -524,6 +927,8 @@ class ChatAdapter(Adapter):
         if method == 'GET' and path == '/lab/chat/lines':
             with chat.lock:
                 return Answer.of_json(list(chat.lines))
+        if method == 'GET' and path == '/lab/chat/status':
+            return Answer.of_json(chat.status())
         if method == 'GET' and path.startswith('/lab/chat/picture/'):
             name = path.rsplit('/', 1)[1]
             f = chat.place() / 'pictures' / name
@@ -546,20 +951,33 @@ class ChatAdapter(Adapter):
                 return Answer.of_json(inspect_pick.pick(chat, body))
             if path == '/lab/chat/say':
                 pics = body.get('pictures') if isinstance(body.get('pictures'), list) else []
-                chat.say(str(body.get('text', '')), pictures=pics)
+                files = body.get('files') if isinstance(body.get('files'), list) else []
+                chat.say(str(body.get('text', '')), pictures=pics, files=files)
                 return Answer.of_json({'ok': True})
+            if path == '/lab/chat/again':
+                return Answer.of_json({'ok': chat.again()})
             if path == '/lab/chat/terminal':
                 wt = chat.make_worktree()
-                got = chat.terminals.open(wt.name, wt, chat.terminal_command())
-                if got['ok']:
-                    got['url'] = f'http://127.0.0.1:{got["port"]}/'
+                cmd = chat.terminal_command()
+                live = cmd[0] == 'tail'  # a turn is at work: its log, to watch only
+                got = chat.terminals.open(wt.name, wt, cmd, write=not live, keep=not live)
+                if got['ok']:  # path: through the lab (server.TTY_PATH), so it opens on any device; url: on this machine
+                    got.update(url=f'http://127.0.0.1:{got["port"]}/', path=f'chat/tty/{got["key"]}/', work=live)
                 return Answer.of_json(got)
+            if path == '/lab/chat/attach':  # files for the terminal: saved, and the line that names them to Claude Code
+                pics = body.get('pictures') if isinstance(body.get('pictures'), list) else []
+                files = body.get('files') if isinstance(body.get('files'), list) else []
+                saved = chat.save_pictures(pics) + chat.save_files(files)
+                return Answer.of_json({'ok': bool(saved), 'say': ''.join(f'[Attached: {f}] ' for f in saved)})
             if path == '/lab/chat/keep':
                 only = body.get('only')
                 only = [str(p) for p in only] if isinstance(only, list) else None
                 return Answer.of_json(chat.keep(str(body.get('title', '')), only))
             if path == '/lab/chat/items':
                 return Answer.of_json(chat.items())
+            if path == '/lab/chat/turns':
+                with chat.lock:
+                    return Answer.of_json(list(chat.turns))
             if path == '/lab/chat/remove':
                 return Answer.of_json(chat.remove(str(body.get('path', ''))))
             return Answer.of_json({'error': 'no such lab route'}, 404)
@@ -580,6 +998,7 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
         routes = lab_variations.VariationsAdapter(adapter, chat, chat.variations, token)
     chat.view = view.ViewAdapter(routes)  # the agent's view of the person's screen
     srv = server.serve(chat.view, port, bind, token)
+    srv.on_close = lambda stopped: chat.end_terminal() if stopped else chat.terminals.close()  # a restart keeps claude
     host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
     chat.base = f'http://{host}:{srv.server_address[1]}'
     chat.token = token

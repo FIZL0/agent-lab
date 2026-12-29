@@ -35,6 +35,8 @@ tests/test_agent_runner_variations.py
 tests/test_agent_runner_world.py
 tests/test_chat.py
 tests/test_chat_empty_bar.py
+tests/test_chat_keep.py
+tests/test_chat_keep_plain.py
 tests/test_chat_status.py
 tests/test_chats.py
 tests/test_chats_variations.py

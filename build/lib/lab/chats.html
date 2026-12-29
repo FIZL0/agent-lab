@@ -1,34 +1,53 @@
-<div id="chats" role="region" aria-label="Chats"><div class="shead"><button type="button" id="chatmin" aria-expanded="true" title="Minimize the chat tabs">Chats <b>▾</b></button><span id="chatopen"></span><button type="button" id="chatnew" title="New chat">+ Chat</button></div><div id="chatrows" role="tablist"></div></div>
+<div id="chats" role="region" aria-label="Chats"><div class="pbar"><button type="button" id="chatmin" class="ptitle" aria-expanded="true" title="Minimize the chat list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg><b>Chats</b><span id="chatopen"></span></button><button type="button" id="chatnew" title="New chat">+ Chat</button></div><div id="chatrows" role="tablist"></div></div>
 <!--END LIST--><style>
-#chats{border-bottom:1px solid var(--line);padding:var(--s2) var(--s3);flex:none}
-#chats .shead{display:flex;align-items:center;gap:var(--s2);color:var(--muted);font-size:var(--fs-s);text-transform:uppercase;letter-spacing:.04em}
-#chat #chatmin{min-height:32px;border:0;background:none;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:0 var(--s1)}
-#chatopen{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:none;letter-spacing:0;color:var(--fg)}
-#chats:not(.min) #chatopen{visibility:hidden}
+#chats{border-bottom:1px solid var(--line);background:var(--side);padding:var(--s1) var(--s2);flex:none}
+#chatopen{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-weight:400}
 #chats.min #chatrows{display:none}
-#chats.min #chatmin b{display:inline-block;transform:rotate(-90deg)}
-#chat #chatnew{min-height:32px;text-transform:none;letter-spacing:0}
-/* the tabs: one per chat, in a row that wraps, the open one marked; rename and remove beside each name */
-#chatrows{display:flex;flex-wrap:wrap;gap:var(--s1);margin-top:var(--s1);max-height:30vh;overflow:auto}
-#chatrows .crow{display:flex;align-items:center;max-width:100%;border:1px solid var(--line);border-radius:var(--r-s);overflow:hidden}
-#chatrows .crow.on{background:var(--surface);border-color:var(--accent)}
-#chat #chatrows button{display:flex;align-items:center;gap:var(--s1);border:0;background:none;min-height:32px;
- padding:0 var(--s2);color:var(--fg);white-space:nowrap;overflow:hidden}
-#chat #chatrows button.thread{max-width:16em}
+#chat #chats .ptitle svg{transform:none}#chat #chats.min .ptitle svg{transform:rotate(-90deg)}
+/* the list: a row per chat, its name over the row's width, the open one marked; three rows show, the rest scroll */
+#chatrows{display:flex;flex-direction:column;gap:2px;max-height:126px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+#chatrows .crow{display:flex;align-items:center;flex:none;min-height:40px;border-radius:var(--r-m)}
+#chatrows .crow:hover{background:var(--surface)}
+#chatrows .crow.on{background:var(--bubble)}
+#chat #chatrows button.thread{display:flex;align-items:center;gap:var(--s2);flex:1;min-width:0;min-height:40px;border:0;background:none;text-align:left;font-size:var(--fs-n);font-weight:400;color:var(--muted)}
+#chat #chatrows .on button.thread{color:var(--fg);font-weight:500}
 #chat #chatrows button.thread span{overflow:hidden;text-overflow:ellipsis}
-#chat #chatrows button.ren,#chat #chatrows button.del{color:var(--muted);padding:0 var(--s1)}
-#chatrows input{font:inherit;min-height:30px;border:0;outline:0;background:none;color:var(--fg);padding:0 var(--s2);width:12em}
-#chatrows .busy{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
+#chat #chatrows .ib{width:36px;min-height:36px}#chat #chatrows .ib svg{width:16px;height:16px}
+#chatrows input{font:var(--fs-n) var(--sans);height:36px;flex:1;min-width:0;margin:2px;border:1px solid var(--accent);border-radius:var(--r-s);outline:0;background:var(--bg);color:var(--fg);padding:0 var(--s2)}
+#chatrows .busy{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none;animation:labpulse 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){#chatrows .busy{animation:none}}
+/* the bar's branch menu */
+#branchb span{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4}
+#lab>nav #branchpop{width:340px;padding:var(--s3)}
+#branchpop h4{margin:var(--s2) var(--s1) var(--s1);font:500 var(--fs-s) var(--sans);color:var(--muted)}#branchpop h4:first-child{margin-top:0}
+#branchrows,#branchmore{display:flex;flex-direction:column;gap:2px;max-height:26vh;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+#lab>nav #branchpop .brow{display:flex;flex-direction:column;justify-content:center;gap:2px;flex:none;height:auto;min-height:40px;padding:6px var(--s2);border:0;background:none;text-align:left;line-height:1.35}
+#lab>nav #branchpop .brow:hover{background:var(--bubble)}#lab>nav #branchpop .brow[aria-current]{background:var(--bubble);box-shadow:inset 3px 0 var(--accent)}
+#branchpop .brow span,#branchpop .brow small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#branchpop .brow small{color:var(--muted);font:var(--fs-s) var(--mono)}
+#branchnew{margin:var(--s3) 0 0;padding-top:var(--s3);border-top:1px solid var(--line2);display:flex;flex-wrap:wrap;gap:var(--s2)}
+#lab>nav #branchnew input{flex:1 0 100%;min-width:0;background:var(--bg);font-size:16px;font-weight:400}#lab>nav #branchnew button{flex:1}
+#lab>nav #branchnew button.main{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+#lab>nav #branchpop button:disabled{opacity:.5}
+#branchsaid{margin:var(--s2) var(--s1) 0;color:var(--warn);font-size:var(--fs-m)}
 </style><script>
-/* the chat tabs: one per chat, the open one marked; a tab opens that chat, + Chat starts one, ✎ renames, × removes,
-   ▾ minimizes the strip; each chat keeps its own unsent draft. As the run page's chat list. */
+/* the chat list: one row per chat, the open one marked; a row opens that chat, + Chat starts one, the pencil renames,
+   the cross removes, the bar minimizes the list; each chat keeps its own unsent draft. As the run page's chat list. */
 let openChat='',chatRen='';
 const chatsEl=document.getElementById('chats'),chatMinBtn=document.getElementById('chatmin');
 function chatMin(on){chatsEl.classList.toggle('min',on);chatMinBtn.setAttribute('aria-expanded',on?'false':'true');
- chatMinBtn.title=on?'Show the chat tabs':'Minimize the chat tabs';}
-try{chatMin(localStorage.getItem('labChatsMin:'+document.title)==='1');}catch(e){}
-chatMinBtn.onclick=()=>{const on=!chatsEl.classList.contains('min');chatMin(on);
+ chatMinBtn.title=on?'Show the chat list':'Minimize the chat list';chatOpenName();}
+const chatNarrow=()=>window.innerWidth<760;  /* a phone: the list starts minimized, and the chat's name in the head opens it */
+try{chatMin(chatNarrow()||localStorage.getItem('labChatsMin:'+document.title)==='1');}catch(e){}
+chatMinBtn.onclick=()=>{const on=!chatsEl.classList.contains('min');chatMin(on);if(chatNarrow())return;
  try{if(on)localStorage.setItem('labChatsMin:'+document.title,'1');else localStorage.removeItem('labChatsMin:'+document.title);}catch(e){}};
+{const nm=document.getElementById('chatname'),go=()=>{if(chatNarrow()&&!side.classList.contains('mini'))chatMin(!chatsEl.classList.contains('min'));};
+ nm.tabIndex=0;nm.setAttribute('role','button');nm.title='Show or hide the chat list';nm.addEventListener('click',go);
+ nm.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();if(side.classList.contains('mini'))chatOpen(true);else go();}});}
+/* beside the word Chats: how many there are, or the open one's name while the list is minimized */
+function chatOpenName(){const nm=document.getElementById('chatname'),l=chatsEl.labList||[],o=l.find(c=>c.open);
+ document.getElementById('chatopen').textContent=chatsEl.classList.contains('min')?(o?o.name:''):(l.length||'');
+ nm.dataset.name=o?o.name:'';nameDraw();}
 /* each chat's draft: the box's words are kept under the chat's id, put back when it opens again or the page reloads */
 const chatDraftKey=id=>'labChatDraft:'+document.title+':'+id;
 function chatDraftKeep(){if(!openChat)return;try{if(box.value)localStorage.setItem(chatDraftKey(openChat),box.value);
@@ -39,32 +58,56 @@ function chatDraftShow(id,first){let d=null;try{d=localStorage.getItem(chatDraft
  if(d===null&&first)return;  // first load, no draft kept for this chat yet: the project's draft stays in the box
  box.value=d||'';keepDraft();}
 function chatRename(id,title){chatRen='';chatSwitch(chatPost('chats/rename',{id,title}));}
-let chatLast=[];
-function chatRows(l){chatLast=l;const o=l.find(c=>c.open);
- document.getElementById('chatopen').textContent=o?o.name:'';
+function chatIcon(cls,words,path,go){const b=document.createElement('button');b.type='button';b.className='ib '+cls;b.title=words;
+ b.setAttribute('aria-label',words);b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';b.onclick=go;return b;}
+let chatLast=[],chatSeen='';
+/* the branch menu in the lab's bar: each chat is a concept on a branch of its own; press one to see it. A new concept
+   starts from the project or as a copy of the one shown; another branch opens as a new concept, itself left as it is */
+const branchG=document.createElement('span'),branchB=document.createElement('button'),branchP=document.createElement('div');
+branchG.className='grp';branchB.id='branchb';branchB.title='Branches: switch between concepts, or start one';branchP.id='branchpop';
+branchB.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="5.5" r="2.2"/><circle cx="7" cy="18.5" r="2.2"/><circle cx="17" cy="8.5" r="2.2"/><path d="M7 7.7v8.6M17 10.7c0 3.6-5 3.3-8.6 5.9"/></svg><span>Concept</span>'+DOWN;
+branchP.innerHTML='<h4>Concepts</h4><div id="branchrows"></div><h4 id="branchmoreh" hidden>Start from another branch</h4><div id="branchmore"></div>'+
+ '<form id="branchnew"><input maxlength="80" placeholder="Name a new concept" aria-label="Name of the new concept"><button type="submit" class="main">Copy this one</button><button type="button">Start fresh</button></form><p id="branchsaid" role="status" hidden></p>';
+branchG.append(branchB,branchP);nav.insertBefore(branchG,document.getElementById('size'));
+let branchGot={chats:{},branches:[]};const branchName=document.querySelector('#branchnew input'),branchSaid=document.getElementById('branchsaid');
+const branchShow=barMenu(branchB,branchP,async()=>{branchSaid.hidden=true;branchDraw();
+ try{const r=await fetch('chats/branches');if(r.ok){branchGot=await r.json();branchDraw();}}catch(e){}});
+function branchRow(name,small,go,on){const b=document.createElement('button'),s=document.createElement('span');b.type='button';b.className='brow';s.textContent=b.title=name;b.append(s);
+ if(small){const m=document.createElement('small');m.textContent=small;b.append(m);}if(on)b.setAttribute('aria-current','true');b.onclick=go;return b;}
+function branchDraw(){const o=chatLast.find(c=>c.open);branchB.querySelector('span').textContent=o?o.name:'Concept';if(branchP.hidden)return;
+ document.getElementById('branchrows').replaceChildren(...chatLast.map(c=>branchRow(c.name,(branchGot.chats||{})[c.id]||'',()=>{branchShow(false);chatSwitch(chatPost('chats/open',{id:c.id}));},c.open)));
+ const more=branchGot.branches||[];document.getElementById('branchmoreh').hidden=!more.length;
+ document.getElementById('branchmore').replaceChildren(...more.map(n=>branchRow(n,'',()=>branchMake(n))));}
+async function branchMake(from){const all=branchP.querySelectorAll('button');all.forEach(b=>b.disabled=true);branchSaid.hidden=false;branchSaid.textContent='Making the concept…';
+ let bad='The lab did not answer: try again.';try{const r=await post('chats/branch',{name:branchName.value,from}),j=await r.json();bad=r.ok?'':j.error||bad;}catch(e){}
+ all.forEach(b=>b.disabled=false);branchSaid.textContent=bad;branchSaid.hidden=!bad;if(!bad){branchName.value='';branchShow(false);chatList();}}
+document.getElementById('branchnew').onsubmit=ev=>{ev.preventDefault();branchMake('this');};
+document.querySelector('#branchnew button[type=button]').onclick=()=>branchMake('');
+function chatRows(l){chatLast=l;branchDraw();const o=l.find(c=>c.open);chatsEl.labList=l;chatOpenName();listBusy=!!(o&&o.busy);
  if(o&&o.id!==openChat){const was=openChat;chatDraftKeep();openChat=o.id;chatDraftShow(o.id,!was);if(was)chatShown();}
  if(chatRen&&l.some(c=>c.id===chatRen))return;  // the rename box is open: drawn again once it is done
+ const k=JSON.stringify(l);if(k===chatSeen&&!chatRen)return;chatSeen=k;  // nothing new: the rows (and a focus in them) stay
  chatRen='';const rows=document.getElementById('chatrows');
  rows.replaceChildren(...l.map(c=>{const r=document.createElement('div');r.className='crow';r.dataset.id=c.id;
   r.classList.toggle('on',c.open);
   const b=document.createElement('button');b.type='button';b.className='thread';b.setAttribute('role','tab');
   b.setAttribute('aria-selected',c.open?'true':'false');if(c.open)b.setAttribute('aria-current','true');
-  const s=document.createElement('span');s.textContent=c.name;b.appendChild(s);b.title=c.name;
   if(c.busy){const d=document.createElement('i');d.className='busy';d.title='The agent is at work';b.appendChild(d);}
+  const s=document.createElement('span');s.textContent=c.name;b.appendChild(s);b.title=c.name;
   b.onclick=()=>chatSwitch(chatPost('chats/open',{id:c.id}));
-  const e=document.createElement('button');e.type='button';e.className='ren';e.textContent='✎';
-  e.title='Rename this chat';e.setAttribute('aria-label','Rename this chat');e.onclick=()=>chatRenameBox(r,c);
-  const x=document.createElement('button');x.type='button';x.className='del';x.textContent='×';
-  x.title='Remove this chat';x.setAttribute('aria-label','Remove this chat');
-  x.onclick=()=>{try{localStorage.removeItem(chatDraftKey(c.id));}catch(e){}chatSwitch(chatPost('chats/remove',{id:c.id}));};
+  const e=chatIcon('ren','Rename this chat','M4 20l1-4L16.5 4.5a1.8 1.8 0 0 1 2.6 0l.4.4a1.8 1.8 0 0 1 0 2.6L8 19z',()=>chatRenameBox(r,c));
+  const x=chatIcon('del','Remove this chat','M6.5 6.5l11 11M17.5 6.5l-11 11',
+   ()=>{try{localStorage.removeItem(chatDraftKey(c.id));}catch(e){}chatSwitch(chatPost('chats/remove',{id:c.id}));});
   r.append(b,e,x);return r;}));}
-/* Rename, in the tab itself: Enter keeps it, Esc or leaving the box does not */
+/* Rename, in the row itself: Enter keeps it, Esc or leaving the box does not */
 function chatRenameBox(r,c){chatRen=c.id;const i=document.createElement('input');i.value=c.name;i.maxLength=80;
  i.setAttribute('aria-label',"The chat's name");r.replaceChildren(i);i.focus();i.select();let gone=false;
- i.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();gone=true;chatRename(c.id,i.value);}
-  else if(ev.key==='Escape'){gone=true;chatRen='';chatRows(chatLast);}};
- i.onblur=()=>{if(!gone){chatRen='';chatRows(chatLast);}};}
-function chatShown(){seenLines=-1;document.getElementById('lines').replaceChildren();
+ const back=()=>{gone=true;chatRen='';chatSeen='';chatRows(chatLast);};
+ i.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();gone=true;chatSeen='';chatRename(c.id,i.value);}
+  else if(ev.key==='Escape')back();};
+ i.onblur=()=>{if(!gone)back();};}
+function chatShown(){seenLines=-1;seenItems='';st=null;working=failed=false;document.getElementById('lines').replaceChildren();items();
+ if(termOn())termShow();
  try{fr.contentWindow.location.reload();}catch(e){}}
 /* a lines answer asked for while another chat was open is that chat's: ask again, so the open chat's lines show */
 const chatFetch=window.fetch.bind(window);
