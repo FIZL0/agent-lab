@@ -56,6 +56,19 @@ def main():
     check('again' not in log, 'not committed over the person\'s edits')
     check('uncommitted' in chat.lines[-1]['text'], 'the chat says it is uncommitted: ' + chat.lines[-1]['text'])
     check((d / 'notes.txt').read_text() == 'b\n', 'the person\'s edit is untouched')
+
+    # T46: a real conflict: the person commits their own version of the same line, then Keep it
+    subprocess.run(['git', 'checkout', '-q', '--', '.'], cwd=d, check=True)
+    (d / 'page' / 'index.html').write_text('<h1>Mine</h1>\n<p>lab</p>\n')
+    subprocess.run(['git', 'commit', '-qam', 'mine'], cwd=d, check=True, capture_output=True)
+    (chat.worktree / 'page' / 'index.html').write_text('<h1>Theirs</h1>\n<p>lab</p>\n')
+    kept = chat.keep('clash')
+    text = (d / 'page' / 'index.html').read_text()
+    check(kept['ok'] and kept.get('applied'), 'Keep it applied with conflict marks: ' + chat.lines[-1]['text'])
+    check('<<<<<<<' in text and 'Mine' in text and 'Theirs' in text, 'the file holds real conflict marks')
+    check('conflict marks' in chat.lines[-1]['text'], 'the chat says to check the conflict marks')
+    log = subprocess.run(['git', 'log', '--format=%s', '-1'], cwd=d, capture_output=True, text=True).stdout
+    check(log.strip() == 'mine', 'nothing committed over the conflict')
     return 1 if FAILED else 0
 
 
