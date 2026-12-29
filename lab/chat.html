@@ -41,6 +41,9 @@ body.chatting>div#lab{margin-right:var(--chatw)}
 @media (max-width:1100px){#lab>nav #size small,#lab>nav #said{display:none}#lab>nav #status:has(#slept:empty){display:none}
  #lab>nav #branchb span{max-width:84px}#lab>nav #size .seg button{padding:0 10px}}
 @media (max-width:640px){#lab>nav .grp{position:static}#lab>nav .pop{left:var(--s2);right:var(--s2);width:auto}#lab>nav #simpop{flex-wrap:wrap}}
+/* on a desk: one quiet row 44px high, every control 30px, one hairline under it */
+@media (min-width:641px){#lab>nav:not(.min){height:44px;box-sizing:border-box;flex-wrap:nowrap;padding:0 var(--s3);box-shadow:none}
+ #lab>nav button,#lab>nav select,#lab>nav input{height:30px}#lab>nav #size .seg button{height:24px}}
 #chat,#chat *{box-sizing:border-box}
 #chat [hidden]{display:none!important}
 #chat{position:fixed;top:0;right:0;bottom:0;width:var(--chatw);z-index:5;display:none;flex-direction:column;
