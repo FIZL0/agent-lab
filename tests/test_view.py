@@ -109,6 +109,9 @@ def no_browser_checks(tmp: Path) -> None:
               "the agent's prompt has the person's screen and the view's commands", p)
     finally:
         srv.stop()
+    r = subprocess.run([sys.executable, '-m', 'lab.view', 'http://127.0.0.1:9', 'shot', '--swipe', '1,2,3'],
+                       cwd=ROOT, capture_output=True, text=True, timeout=60)
+    check(r.returncode == 2 and '--swipe takes' in r.stderr, 'a --swipe without four numbers is refused', r.stderr)
 
 
 def browser_checks(exe: str, tmp: Path) -> None:
@@ -180,6 +183,23 @@ def browser_checks(exe: str, tmp: Path) -> None:
         check(bool(got), "an edit in the lab worktree reloads the person's frame within 10 s", person.js(frame_text))
         after = view.shot(c.url, str(tmp / 'after.png'), exe=exe)
         check(after['width'] == 820, "the view shows the edited page at the person's width after the reload")
+        # F42: at the phone frame, a mouse drag that starts beside the phone and comes onto it is a swipe from its edge
+        person.js("document.querySelector('[data-w=phone]').click()")
+        live = until(lambda: person.js("(()=>{try{const t=document.getElementById('f').contentDocument.labTouch;"
+                                       "return !!(t&&t.live&&t.live());}catch(e){return false;}})()"), 10)
+        check(bool(live), 'the phone frame fakes touch')
+        person.js("(()=>{const w=document.getElementById('f').contentWindow;w.__sw=[];"
+                  "for(const t of ['touchstart','touchmove','touchend'])w.addEventListener(t,"
+                  "e=>w.__sw.push([t,Math.round((e.changedTouches[0]||{}).clientX||0)]),true);})()")
+        r = json.loads(person.js("JSON.stringify(document.getElementById('f').getBoundingClientRect())"))
+        y = r['top'] + r['height'] / 2
+        person.swipe(r['left'] - 40, y, r['left'] + 150, y, 300)
+        person.pump(0.3)
+        seen = json.loads(person.js("JSON.stringify(document.getElementById('f').contentWindow.__sw)") or '[]')
+        kinds = [k for k, _ in seen]
+        check(kinds[:1] == ['touchstart'] and 'touchmove' in kinds and kinds[-1:] == ['touchend']
+              and seen[0][1] <= 1 and max(x for _, x in seen) > 100,
+              'a drag from beside the phone reaches the page as a touch from its left edge', seen)
     finally:
         person.close()
         srv.stop()

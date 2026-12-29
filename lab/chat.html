@@ -363,9 +363,10 @@ function wire(){let w,d;try{w=fr.contentWindow;d=fr.contentDocument;}catch(e){re
  const mm=w.matchMedia.bind(w);w.matchMedia=q=>mm(on()?asPhone(q):q);
  try{Object.defineProperty(w.navigator,'maxTouchPoints',{configurable:true,get:()=>on()?5:0});}catch(e){}
  /* the events of a finger, at the element the press began on */
- function touch(type,ev){if(!w.Touch||!w.TouchEvent)return true;const end=type==='touchend';
-  const t=new w.Touch({identifier:1,target:g.t,clientX:ev.clientX,clientY:ev.clientY,pageX:ev.pageX,pageY:ev.pageY,screenX:ev.screenX,screenY:ev.screenY,radiusX:11,radiusY:11,force:end?0:1});
-  return g.t.dispatchEvent(new w.TouchEvent(type,{bubbles:true,cancelable:true,composed:true,view:w,touches:end?[]:[t],targetTouches:end?[]:[t],changedTouches:[t]}));}
+ function touch(type,ev){const end=type==='touchend',real=w.Touch&&w.TouchEvent,  /* a desktop Firefox has neither: a plain event with the same lists */
+   at={identifier:1,target:g.t,clientX:ev.clientX,clientY:ev.clientY,pageX:ev.pageX,pageY:ev.pageY,screenX:ev.screenX,screenY:ev.screenY,radiusX:11,radiusY:11,force:end?0:1},
+   t=real?new w.Touch(at):at,lists={touches:end?[]:[t],targetTouches:end?[]:[t],changedTouches:[t]},how={bubbles:true,cancelable:true,composed:true};
+  return g.t.dispatchEvent(real?new w.TouchEvent(type,{...how,view:w,...lists}):Object.assign(new w.Event(type,how),lists));}
  function point(type,ev){let at=g.t;try{if(ev.target.hasPointerCapture&&ev.target.hasPointerCapture(ev.pointerId))at=ev.target;}catch(e){}
   at.dispatchEvent(new w.PointerEvent(type,{pointerId:ev.pointerId,pointerType:'touch',isPrimary:true,bubbles:true,cancelable:true,composed:true,view:w,width:22,height:22,
    clientX:ev.clientX,clientY:ev.clientY,screenX:ev.screenX,screenY:ev.screenY,button:type==='pointermove'?-1:0,buttons:type==='pointerdown'||type==='pointermove'?1:0,pressure:type==='pointerup'?0:.5}));}
@@ -375,7 +376,8 @@ function wire(){let w,d;try{w=fr.contentWindow;d=fr.contentDocument;}catch(e){re
    const root=n===d.scrollingElement,o=x?s.overflowX:s.overflowY,room=x?n.scrollWidth-n.clientWidth:n.scrollHeight-n.clientHeight,pos=x?n.scrollLeft:n.scrollTop;
    if(!got&&room>1&&(root?o!=='hidden':/auto|scroll/.test(o))&&(by<0?pos>0:pos<room-1))got=n;}
   return got;}
- function hear(type,f){w.addEventListener(type,ev=>{if(live()&&mouse(ev))f(ev);},true);}
+ const heard={};apply.hand=(type,ev)=>{if(live())heard[type](ev);};apply.live=live;
+ function hear(type,f){heard[type]=f;w.addEventListener(type,ev=>{if(live()&&mouse(ev))f(ev);},true);}
  const hush=ev=>ev.stopImmediatePropagation();
  for(const t of ['mousemove','mouseover','mouseout','mouseenter','mouseleave','pointerover','pointerout','pointerenter','pointerleave'])hear(t,hush);
  hear('pointerdown',ev=>{if(ev.button)return;hush(ev);cancelAnimationFrame(glide);skip=false;
@@ -400,7 +402,20 @@ function wire(){let w,d;try{w=fr.contentWindow;d=fr.contentDocument;}catch(e){re
  hear('selectstart',ev=>{const e=ev.target.nodeType===1?ev.target:ev.target.parentElement;if(g&&!(e&&e.closest('input,textarea,[contenteditable]')))ev.preventDefault();});
  w.addEventListener('click',ev=>{if(skip&&ev.isTrusted&&ev.detail>0){skip=false;ev.preventDefault();ev.stopImmediatePropagation();}},true);}
 fr.addEventListener('load',wire);setInterval(wire,250);wire();
-new MutationObserver(()=>{try{fr.contentDocument.labTouch();}catch(e){}}).observe(fr,{attributes:true,attributeFilter:['style']});})();
+new MutationObserver(()=>{try{fr.contentDocument.labTouch();}catch(e){}}).observe(fr,{attributes:true,attributeFilter:['style']});
+/* a drag that starts beside the phone and comes onto it is a swipe from the phone's edge */
+const beside=fr.parentElement;let edge=null;
+const phone=()=>{try{const t=fr.contentDocument.labTouch;return t&&t.live&&t.live()?t:null;}catch(e){return null;}};
+function inPhone(ev){const w=fr.contentWindow,r=fr.getBoundingClientRect(),k=r.width/w.innerWidth||1,x=Math.min(w.innerWidth-1,Math.max(0,(ev.clientX-r.left)/k)),y=Math.min(w.innerHeight-1,Math.max(0,(ev.clientY-r.top)/k));
+ return {clientX:x,clientY:y,pageX:x+w.scrollX,pageY:y+w.scrollY,screenX:ev.screenX,screenY:ev.screenY,button:0,pointerId:ev.pointerId,target:fr.contentDocument.elementFromPoint(x,y)||fr.contentDocument.documentElement,stopImmediatePropagation(){},preventDefault(){}};}
+beside.addEventListener('pointerdown',ev=>{edge=null;if(ev.target!==beside||ev.button||ev.pointerType!=='mouse'||!phone())return;edge={x:ev.clientX,y:ev.clientY,on:false};beside.setPointerCapture(ev.pointerId);});
+beside.addEventListener('mousedown',ev=>{if(edge)ev.preventDefault();});
+beside.addEventListener('pointermove',ev=>{const p=edge&&phone();if(!p)return;const r=fr.getBoundingClientRect();
+ if(!edge.on){if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)return;edge.on=true;
+  p.hand('pointerdown',inPhone({clientX:edge.x,clientY:edge.y,screenX:ev.screenX,screenY:ev.screenY,pointerId:ev.pointerId}));}
+ p.hand('pointermove',inPhone(ev));});
+beside.addEventListener('pointerup',ev=>{const p=edge&&edge.on&&phone();edge=null;if(p)p.hand('pointerup',inPhone(ev));});
+beside.addEventListener('pointercancel',()=>{const p=edge&&edge.on&&phone();edge=null;if(p)p.hand('pointercancel',{});});})();
 /* dictation, as the run page's mic: the browser's speech recognition puts the words in the box to edit; nothing is sent */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition,mic=document.getElementById('mic'),box=document.getElementById('text');
 let rec=null;
