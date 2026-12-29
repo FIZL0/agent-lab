@@ -547,7 +547,8 @@ import re as _re  # noqa: E402
 from urllib.parse import urljoin as _urljoin  # noqa: E402
 for _f in ('chat.html', 'chats.html', 'variations.js', 'inspect_pick.js'):
     _t = (ROOT / 'lab' / _f).read_text(encoding='utf-8')
-    _abs = _re.findall(r"""['"`]/lab/[^'"`]*""", _t)
+    # F38: a bare '/lab/' is the try-out's marker (adapters/agent_lab rewrites it in an inner lab), not an address
+    _abs = _re.findall(r"""['"`]/lab/[^'"`]+""", _t)
     check(not _abs, f'lab/{_f} has no absolute /lab/ address: {_abs[:5]}')
 _page = '/runner/lab/chat'
 check(_urljoin(_page, 'chat/say') == '/runner/lab/chat/say' and _urljoin(_page, 'chats') == '/runner/lab/chats',
