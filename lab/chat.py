@@ -182,6 +182,55 @@ def change_summary(kind: str, diff: str) -> str:
     return '; '.join(said[:3])
 
 
+def runner_repo(root: Path) -> bool:
+    """A repo worked by a task runner: it has a runner.toml (the adapter's own file_task still goes first)."""
+    return (Path(root) / 'runner.toml').is_file()
+
+
+def runner_command() -> list[str]:
+    """The runner's command: $AGENT_LAB_RUNNER (split like a shell), else `agent-runner` on PATH."""
+    return shlex.split(os.environ.get('AGENT_LAB_RUNNER') or 'agent-runner')
+
+
+def runner_file_task(root: Path, title: str, patch: Path, files: list[str], branch: str) -> tuple[bool, str]:
+    """File a runner task that applies the kept patch, so the runner lands it; returns (ok, words naming the task)."""
+    text = (f'Land the Lab change the person kept: {title}. Apply the patch {patch} '
+            f'(kept on lab branch {branch}, which stays until this lands).')
+    cmd = runner_command() + ['plan', 'add', 'F', text, '--files', ','.join(files)]
+    try:
+        r = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, f'{type(e).__name__}: {e}'
+    said = (r.stdout + r.stderr).strip()
+    if r.returncode != 0:
+        return False, said or f'exit {r.returncode}'
+    m = re.search(r'\b[A-Z]\d+[a-z]*\b', r.stdout)
+    tid = m.group(0) if m else ''
+    return True, (f'filed task {tid} to land it' if tid else f'filed a task to land it ({said})') + \
+        f'; committed on {branch}, patch at {patch}'
+
+
+def record_kept(place: Path, branch: str, patch: Path, files: list[str]) -> None:
+    """Note a kept lab branch and patch in kept.json, so no cleanup removes them before the change lands."""
+    f = Path(place) / 'kept.json'
+    try:
+        got = json.loads(f.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        got = []
+    got.append({'branch': branch, 'patch': str(patch), 'files': files, 'at': time.strftime('%Y-%m-%d %H:%M:%S')})
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(got, indent=1), encoding='utf-8')
+
+
+def kept_paths(place: Path) -> tuple[set[str], set[str]]:
+    """The kept (branches, patches) under a project's lab place: a cleanup must leave these alone."""
+    try:
+        got = json.loads((Path(place) / 'kept.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return set(), set()
+    return {k.get('branch', '') for k in got} - {''}, {k.get('patch', '') for k in got} - {''}
+
+
 def project_root(adapter: Adapter) -> Path:
     """The project's git checkout: the adapter's chat_root(), else the checkout holding its page_dir."""
     if hasattr(adapter, 'chat_root'):
@@ -673,9 +722,13 @@ class Chat:
         out.write_text(patch, encoding='utf-8')
         branch = self.branch or 'lab'
         got = {'ok': True, 'files': files, 'patch': str(out), 'said': '', 'filed': False}
-        if hasattr(self.adapter, 'file_task'):
+        record_kept(self.place(), branch, out, files)  # never cleaned up before the change lands
+        filer = getattr(self.adapter, 'file_task', None)
+        if filer is None and runner_repo(self.root):
+            filer = lambda t, p, f, b: runner_file_task(self.root, t, p, f, b)  # noqa: E731
+        if filer is not None:
             try:
-                ok, said_back = self.adapter.file_task(title, out, files, branch)
+                ok, said_back = filer(title, out, files, branch)
             except Exception as e:  # shown in the chat; the commit and patch are kept
                 ok, said_back = False, f'{type(e).__name__}: {e}'
             got.update(said=said_back, filed=bool(ok))  # ok: kept (committed, patch saved); filed: the task too
