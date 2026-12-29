@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0
+
 - Added: agent-lab open --tailnet serves the Lab over HTTPS on the tailnet and prints its URL, the one way hosts launch the lab (F37)
 - Fixed: Compare in the lab chat shows a variation of a page joined from parts (agent-runner's run page), at the frame's own path (T37)
 - Fixed: the Lab opened from the run page's Tools page shows the page once and its chat connects (B15)
