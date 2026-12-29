@@ -202,7 +202,8 @@ try:
               'and saves the patch')
         check(git('log', '-1', '--format=%s', cwd=wt).strip() == 'lab: make the heading blue',
               'committed on the lab branch, named by the ask')
-        check(git('log', '-1', '--format=%s', cwd=proj).strip() == 'base', "the project's branch has no new commit")
+        check(git('log', '-1', '--format=%s', cwd=proj).strip() == 'lab: make the heading blue',
+              "F39b: with no adapter hook the change is committed to the project's checked-out branch")
         check(chat.changed() == [], 'nothing is left uncommitted')
         status, again = call(f'{base}/lab/chat/keep?t={T}', {})
         check(json.loads(again)['ok'] is False, 'nothing left to keep')
