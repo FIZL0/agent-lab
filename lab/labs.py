@@ -126,7 +126,7 @@ def save_chats(chats, path: Path) -> None:
     for c in list(chats.chats):
         with c.lock:
             lines = list(c.lines)
-        items.append({'id': c.id, 'title': c.title, 'lines': lines, 'branch': c.branch,
+        items.append({'id': c.id, 'title': c.title, 'lines': lines, 'branch': c.branch, 'session': c.session,
                       'worktree': str(c.worktree) if c.worktree else ''})
     data = {'made': chats.made, 'open': chats.open.id if chats.open else '', 'chats': items}
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -151,6 +151,10 @@ def restore_chats(chats, path: Path) -> int:
         except Exception:
             c = ListedChat(chats, str(item['id']), agent=chats.agent)
         c.lines = list(item.get('lines') or [])
+        for ln in c.lines:  # no turn is waiting for it any more: the chat offers Send again
+            ln.pop('queued', None)
+        if wt:  # the agent's session is of that folder: the next turn and the terminal go on with it
+            c.session = item.get('session') or ''
         c.title = item.get('title') or ''
         c.url = chats.url
         c.view = chats.view
@@ -197,11 +201,17 @@ def keep(srv, chats, state: Path | None, url: str, idle: float, look: float = 5.
         while True:
             time.sleep(look)
             if chats is not None and state is not None:
-                now = json.dumps([(c.id, c.title, len(c.lines), str(c.worktree)) for c in list(chats.chats)])
+                now = json.dumps([(c.id, c.title, len(c.lines), str(c.worktree), c.session, c.busy)
+                                  for c in list(chats.chats)])
                 if now != saved:
                     save_chats(chats, state / 'chats.json')
                     saved = now
             if idle and idle_for(srv, chats) >= idle:
+                from lab.chat import tmux_working
+                if chats is not None and any(c.worktree and c.session and tmux_working(c.worktree)
+                                             for c in list(chats.chats)):
+                    srv.lab.used = time.monotonic()  # Claude Code works on in a terminal no page shows
+                    continue
                 print(f'lab: stopped after {int(idle)} s unused', flush=True)
                 break
     except KeyboardInterrupt:

@@ -205,14 +205,6 @@ try:
                 pipe.value('document.getElementById("pickb").click()')
                 pipe.value('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))')
                 check(not pipe.value('document.getElementById("pickb").classList.contains("on")'), 'Esc stops picking')
-                pipe.value('document.getElementById("pickb").click();document.getElementById("tapb").click()')
-                check(pipe.value('document.getElementById("tapb").classList.contains("on")&&'
-                                 '!document.getElementById("pickb").classList.contains("on")'),
-                      'turning Tap on turns Pick off')
-                pipe.value('document.getElementById("pickb").click()')
-                check(pipe.value('!document.getElementById("tapb").classList.contains("on")&&'
-                                 'document.getElementById("pickb").classList.contains("on")'),
-                      'and turning Pick on turns Tap off')
             finally:
                 pipe.close()
     finally:

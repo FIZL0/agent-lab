@@ -129,7 +129,7 @@ try:
         check(call(f'{base}/lab/chat')[0] == 200, 'the default token is no secret: the chat page opens without it (B10)')
         status, page = call(f'{base}/lab/chat?t={T}')
         check(status == 200, '/lab/chat serves the chat page')
-        for bit in ('id="f"', 'id="chat"', 'Keep it', "'chat/tap'", 'data-w="phone"', f'src="/?t={T}"',
+        for bit in ('id="f"', 'id="chat"', 'id="keepall"', 'id="tabchanges"', 'data-w="phone"', f'src="/?t={T}"',
                     'id="mic"', 'SpeechRecognition', "id='chatb'", 'window.innerWidth>=760', '#chat,#chatb{'):
             check(bit in page, f'the chat page has {bit}')
         check('/*CHAT_TOKENS*/' not in page, 'the tokens are put in')
@@ -258,7 +258,6 @@ try:
             '<!doctype html><html><body><main><h1 id="hi">Hello <b class="w big">there</b></h1></main><script>'
             'fetch("/ping?open="+parent.document.getElementById("chat").classList.contains("open"));'
             'if(!sessionStorage.played){sessionStorage.played=1;setTimeout(()=>{const P=parent.document;'
-            'document.querySelector("#hi b").click();P.getElementById("tapb").click();'
             'document.querySelector("#hi b").click();'
             'setTimeout(()=>{P.getElementById("text").value="make it blue";'
             'P.getElementById("say").requestSubmit();},300);},800);}'
@@ -283,12 +282,7 @@ try:
                 check(until(lambda: any(ln['who'] == 'agent' for ln in chat.lines), 20),
                       'in chromium the chat page sent the ask to the agent')
                 taps = [ln['text'] for ln in chat.lines if ln['who'] == 'tap']
-                check(len(taps) == 1, 'a click with tap off is not a tap; one with tap on is (one tap line)')
-                check(taps == ['Tapped: "there" on the Phone layout of Hello there'],
-                      f'the person sees the tap in plain words: {taps[:1]}')
-                prompt = told.read_text() if told.is_file() else ''
-                check('Tapped h1#hi > b.w.big "there" at ' in prompt and 'page width 390px' in prompt,
-                      'the agent gets the element and the frame width')
+                check(not taps, f'a click on the page is no tap: the chat has no Tap mode (Pick took its place): {taps}')
                 said = [ln['text'] for ln in chat.lines if ln['who'] == 'person']
                 check(said == ['make it blue'], 'what was typed went to the chat')
                 n = len(pinged)

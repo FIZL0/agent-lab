@@ -16,6 +16,9 @@
 Routes, beside the lab chat's own (/lab/chat/lines, /tap, /say, /keep go to the open chat):
 - GET /lab/chats: the chat list, [{id, name, open, busy, branch}];
 - POST /lab/chats/new: a new chat, opened;
+- GET /lab/chats/branches: {"chats": {id: branch}, "branches": [the project's other local branches]};
+- POST /lab/chats/branch {"name", "from": "" | "this" | a branch}: a new concept, a chat on a branch of its own from
+  there (the bar's branch menu);
 - POST /lab/chats/open {"id": ...}: open that chat;
 - POST /lab/chats/rename {"id": ..., "title": ...}: name that chat (an empty title: named by what was said first);
 - POST /lab/chats/remove {"id": ...}: take that chat off the list (its worktree and branch stay);
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import shlex
+import subprocess
 import sys
 import threading
 import time
@@ -51,6 +55,7 @@ class ListedChat(lab_chat.Chat):
     def __init__(self, chats: 'Chats', cid: str, **kw):
         self.chats = chats
         self.id = cid
+        self.start = ''  # the commit its branch starts from (Chats.branch); empty: the project checkout's
         super().__init__(chats.adapter, root=chats.root, **kw)
         self.variations = lab_variations.Variations(self)
         self.title = ''  # the name the person gave it (Rename); empty: named by the first thing said in it
@@ -72,8 +77,8 @@ class ListedChat(lab_chat.Chat):
         with self.lock:
             said = next((ln['text'] for ln in self.lines if ln['who'] == 'person'), '')
         said = ' '.join(said.split())
-        if not said:
-            return 'New chat'
+        if not said:  # talked to in its terminal only: its number tells it from the others
+            return f'Chat {self.id[1:]}' if self.session else 'New chat'
         return said if len(said) <= NAME_LEN else said[:NAME_LEN - 1].rstrip() + '…'
 
     def point(self, wt: Path) -> None:
@@ -88,10 +93,15 @@ class ListedChat(lab_chat.Chat):
             self.branch = f"lab/{time.strftime('%Y%m%d-%H%M%S')}-{self.id}"
             at = self.place() / self.branch.replace('/', '-')
             at.parent.mkdir(parents=True, exist_ok=True)
-            lab_chat.git('worktree', 'add', '-b', self.branch, str(at), cwd=self.root)
+            lab_chat.git('worktree', 'add', '-b', self.branch, str(at), *([self.start] if self.start else []), cwd=self.root)
             self.worktree = at
             self.point(at)
         return self.worktree
+
+
+def _said(e: subprocess.CalledProcessError) -> str:
+    err = e.stderr.decode('utf-8', 'replace') if isinstance(e.stderr, bytes) else e.stderr
+    return (err or str(e)).strip()[-300:]
 
 
 class Chats:
@@ -131,6 +141,56 @@ class Chats:
             self.open = chat
         return chat
 
+    def branches(self) -> dict:
+        """The branch of each chat, and the project's other local branches, the last changed first."""
+        with self.lock:
+            mine = {c.id: c.branch for c in self.chats if c.branch}
+        out = lab_chat.git('for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/heads',
+                           cwd=self.root, check=False)
+        return {'chats': mine, 'branches': [b for b in out.splitlines() if b and b not in mine.values()]}
+
+    def branch(self, name: str = '', start: str = '') -> tuple[ListedChat | None, str]:
+        """A new concept: a chat, opened, with its worktree made at once. `start`: '' the project checkout's commit,
+        'this' a copy of what the open chat shows (its unsaved edits too), or a local branch, which stays as it is.
+        Returns (the chat, '') or (None, what went wrong)."""
+        with self.showing:
+            before, diff, at = self.open, b'', ''
+            try:
+                if start == 'this' and before is not None and before.worktree is not None:
+                    wt = before.shown()
+                    at = lab_chat.git('rev-parse', 'HEAD', cwd=wt).strip()
+                    snap = before.variations.snapshot(wt, at)
+                    diff = subprocess.run(['git', 'diff', '--binary', at, snap, '--', *before.paths()], cwd=wt,
+                                          check=True, capture_output=True).stdout
+                elif start and start != 'this':
+                    if start not in lab_chat.git('for-each-ref', '--format=%(refname:short)', 'refs/heads',
+                                                 cwd=self.root).splitlines():
+                        return None, f'There is no branch {start}.'
+                    at = lab_chat.git('rev-parse', f'refs/heads/{start}', cwd=self.root).strip()
+                    page = self.page_rel.as_posix()
+                    if page != '.' and not lab_chat.git('ls-tree', at, '--', page, cwd=self.root, check=False).strip():
+                        return None, f'{start} does not have this page ({page}).'
+            except subprocess.CalledProcessError as e:
+                return None, f'The copy could not be made: {_said(e)}'
+            chat = self.new()
+            chat.start = at
+            chat.title = ' '.join(str(name).split())[:TITLE_LEN] or (start if start and start != 'this' else '')
+            if not chat.title and start == 'this' and before is not None:
+                chat.title = f'Copy of {before.name}'[:TITLE_LEN]
+            if not chat.title:
+                chat.title = f'Concept {chat.id[1:]}'
+            try:
+                wt = chat.make_worktree()
+                if diff:
+                    subprocess.run(['git', 'apply', '--whitespace=nowarn'], input=diff, cwd=wt, check=True,
+                                   capture_output=True)
+            except subprocess.CalledProcessError as e:
+                self.remove(chat.id)
+                if before is not None:
+                    self.switch(before.id)
+                return None, f'The branch could not be made: {_said(e)}'
+            return chat, ''
+
     def get(self, cid: str) -> ListedChat | None:
         with self.lock:
             return next((c for c in self.chats if c.id == cid), None)
@@ -167,7 +227,16 @@ class Chats:
                     self.switch(rest[min(at, len(rest) - 1)].id)
                 else:
                     self.new()
+        chat.end_terminal()
         return chat
+
+    def end_terminals(self, stopped: bool) -> None:
+        """The lab closes: its terminals too. A restart (not `stopped`) leaves the Claude Code in them at work."""
+        for c in list(self.chats):
+            if stopped:
+                c.end_terminal()
+            else:
+                c.terminals.close()
 
     def listing(self) -> list[dict]:
         with self.lock:
@@ -217,7 +286,9 @@ class ChatsAdapter(Adapter):
                                   type='text/html; charset=utf-8')
         if method == 'GET' and path == '/lab/chats':
             return Answer.of_json(chats.listing())
-        if path in ('/lab/chats/new', '/lab/chats/open', '/lab/chats/rename', '/lab/chats/remove'):
+        if method == 'GET' and path == '/lab/chats/branches':
+            return Answer.of_json(chats.branches())
+        if path in ('/lab/chats/new', '/lab/chats/open', '/lab/chats/rename', '/lab/chats/remove', '/lab/chats/branch'):
             if method != 'POST':
                 return Answer.of_json({'error': 'POST only'}, 405)
             if path == '/lab/chats/new':
@@ -227,6 +298,9 @@ class ChatsAdapter(Adapter):
             except ValueError:
                 return Answer.of_json({'error': 'not JSON'}, 400)
             body = body if isinstance(body, dict) else {}
+            if path == '/lab/chats/branch':
+                made, why = chats.branch(str(body.get('name') or ''), str(body.get('from') or ''))
+                return Answer.of_json({'id': made.id} if made else {'error': why}, 200 if made else 409)
             cid = str(body.get('id', ''))
             if path == '/lab/chats/rename':
                 got = chats.rename(cid, str(body.get('title', '')))
@@ -250,6 +324,7 @@ def serve(adapter: Adapter, port: int = 0, bind: str = '127.0.0.1', token: str =
     chats = chats or Chats(adapter)
     chats.view = lab_view.ViewAdapter(ChatsAdapter(adapter, chats, token))  # /lab/view/screen for python3 -m lab.view
     srv = server.serve(chats.view, port, bind, token)
+    srv.on_close = chats.end_terminals
     host = '127.0.0.1' if bind in ('', '0.0.0.0') else bind
     chats.url = f'http://{host}:{srv.server_address[1]}/lab?t={quote(token, safe="")}'
     with chats.lock:

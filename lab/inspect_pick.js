@@ -2,9 +2,12 @@
    the lab frame is outlined with its size; a click picks it (POST /lab/chat/pick) and the chat shows it as a chip.
    Esc, or Pick again, stops. */
 (function(){
-const fr=document.getElementById('f'),tapb=document.getElementById('tapb');
-const pb=document.createElement('button');pb.type='button';pb.id='pickb';pb.textContent='Pick';
-pb.title='Then point at a part of the page and click it';tapb.parentNode.insertBefore(pb,tapb);
+const fr=document.getElementById('f'),mic=document.getElementById('mic');
+const pb=document.createElement('button');pb.type='button';pb.id='pickb';pb.className='ib';
+/* the picker's icon: a dashed frame round an element, with the pointer on it */
+pb.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-dasharray="3.2 2.6" d="M10 19H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v4"/><path d="M11.5 11.5l9 3.3-3.9 1.8-1.8 3.9z"/></svg>';
+pb.title='Pick: then point at a part of the page and click it';pb.setAttribute('aria-label','Pick a part of the page');
+mic.parentNode.insertBefore(pb,mic);
 const css=document.createElement('style');
 css.textContent='#chat #pickb.on{border-color:var(--accent);color:var(--accent)}'+
  '#lines .pick{align-self:flex-end;max-width:85%;margin:0;padding:2px var(--s3);border-radius:var(--r-full);'+
@@ -47,10 +50,8 @@ function show(e){const d=e.ownerDocument;
  tag.style.left=Math.max(0,Math.min(r.left,d.defaultView.innerWidth-tag.offsetWidth))+'px';
  tag.style.top=(below?Math.min(r.bottom+2,d.defaultView.innerHeight-20):r.top-20)+'px';}
 function mine(e){return e===box||e===tag;}
-function set(on){picking=on;pb.classList.toggle('on',on);if(!on)hide();
- if(on&&tapb.classList.contains('on'))tapb.click();}
+function set(on){picking=window.labPicking=on;pb.classList.toggle('on',on);if(on)sheetForPick();else hide();}  /* labPicking: chat.html's touch rests */
 pb.onclick=()=>set(!picking);
-tapb.addEventListener('click',()=>{if(picking&&tapb.classList.contains('on'))set(false);});
 fr.addEventListener('mouseleave',()=>{if(picking)hide();});
 document.addEventListener('keydown',ev=>{if(picking&&ev.key==='Escape')set(false);});
 function hook(){const d=fr.contentDocument;if(!d||d.labPick)return;d.labPick=true;box=null;
@@ -59,12 +60,14 @@ function hook(){const d=fr.contentDocument;if(!d||d.labPick)return;d.labPick=tru
  d.addEventListener('scroll',()=>{if(picking&&over)show(over);},true);
  d.addEventListener('keydown',ev=>{if(picking&&ev.key==='Escape')set(false);});
  d.addEventListener('click',ev=>{if(!picking)return;ev.preventDefault();ev.stopPropagation();
-  const e=ev.target,r=e.getBoundingClientRect(),w=fr.contentWindow;set(false);
+  const e=ev.target,r=e.getBoundingClientRect(),w=fr.contentWindow,term=typing();set(false);  /* typing, termSay: chat.html */
+  if(term)sayNote('Adding '+(label(e)||short(e))+'…');
   fetch('chat/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
    selector:sel(e),tag:e.tagName.toLowerCase(),classes:[...e.classList],role:e.getAttribute('role')||'',
    label:label(e),text:(e.innerText||'').slice(0,200),styles:styles(e),
    rect:{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height)},
    scroll:{x:Math.round(w.scrollX),y:Math.round(w.scrollY)},width:w.innerWidth,
-   scheme:w.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'})}).catch(()=>{});},true);}
+   scheme:w.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light',term})}).then(async a=>{if(!term)return;const j=await a.json();sayNote('');if(j.say)termSay(j.say);})
+   .catch(()=>{if(term)sayNote('The pick did not reach the lab: try again.');});},true);}
 fr.addEventListener('load',hook);hook();
 })();

@@ -2,9 +2,9 @@
 (()=>{const say=document.getElementById('say'),fr=document.getElementById('f');
 const bar=document.createElement('div');bar.id='vary';bar.hidden=true;say.parentNode.insertBefore(bar,say);
 const css=document.createElement('style');css.textContent=
- '#vary{margin:0 var(--s2);padding:var(--s2);display:flex;flex-wrap:wrap;gap:var(--s1);align-items:center;'+
- 'border:1px solid var(--line2);border-radius:var(--r-xl);background:var(--surface)}'+
- '#vary .what{flex-basis:100%;color:var(--muted);font-size:var(--fs-m)}'+
+ '#vary{margin-top:var(--s2);padding:var(--s1) var(--s2) var(--s2);display:flex;flex-wrap:wrap;gap:var(--s1);align-items:center}'+
+ '#chat #vary .ptitle{flex:1 0 100%;max-width:100%}#vary .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:400}'+
+ '#vary.min{padding:var(--s1) var(--s2)}#vary.min>:not(.ptitle){display:none}'+
  '#chat #vary button.on{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}'+
  '#chat #vary button:disabled{opacity:.5;cursor:default}#vary .gap{flex:1}'+
  'iframe#f2{margin-left:8px;border:0;background:#fff;height:100%;max-width:100%}';
@@ -20,7 +20,11 @@ function compare(){const o=comparing&&other();if(!o){if(f2){f2.remove();f2=null;
  f2.style.width=fr.style.width;let at='';try{const l=fr.contentWindow.location;if(l.origin===location.origin&&!l.pathname.startsWith('/lab'))at=l.pathname.slice(1)+l.hash;}catch(e){}
  const src='chat/variation/'+o+'/'+at;if(f2.dataset.src!==src){f2.dataset.src=src;f2.src=src;}}
 function draw(){const items=st.items||[];bar.hidden=!items.length;if(!items.length){comparing=false;compare();return;}
- const kids=[];const w=document.createElement('span');w.className='what';w.textContent='Variations of: '+st.ask;kids.push(w);
+ /* its bar: the ask, and a press folds the toggles to this one line */
+ const kids=[];const w=button('','Minimize or show the variations',false,()=>{const m=bar.classList.toggle('min');w.setAttribute('aria-expanded',m?'false':'true');});
+ w.className='ptitle';w.setAttribute('aria-expanded',bar.classList.contains('min')?'false':'true');
+ w.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg><span class="what"></span>';
+ w.querySelector('.what').textContent='Variations of: '+st.ask;kids.push(w);
  kids.push(button('Original','The page without any variation',st.showing==='original',()=>show('original')));
  for(const v of items)kids.push(button(v.state==='making'?v.name+'…':v.name,v.said||'Being made',
   st.showing===v.name,()=>show(v.name),v.state!=='ready'));

@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import mimetypes
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -40,7 +42,11 @@ LOOK = 0.3  # s between looks at the watched files
 COOKIE = 'lab_t'
 MAX_BODY = 10 * 1024 * 1024
 # F35: the requests the Lab's pages send by themselves on a timer; they do not keep an idle Lab running
-POLLS = ('/lab/print', '/chat/lines', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
+POLLS = ('/lab/print', '/chat/lines', '/chat/status', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
+# The chats' terminals (lab/chat.py's Terminals): each ttyd listens on 127.0.0.1 only, so the lab passes it on under
+# this path and it opens from any device the lab opens on. A key is random, so no other page can guess a terminal.
+TTY_PATH = '/lab/chat/tty/'
+TTYS: dict[str, int] = {}  # key -> the ttyd's port
 
 
 def page_print(adapter: Adapter) -> str:
@@ -221,6 +227,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, 'no token: open the page with ?t=<token>')
         set_cookie = given is not None
         path = unquote(url.path) or '/'
+        if path.startswith(TTY_PATH):
+            return self._tty(path[len(TTY_PATH):], url.query)
         if path == '/' and given is None and self.command in ('GET', 'HEAD') and self._top_page():
             # B10: a bare / opened as a page (the run page's Lab link) gets the lab's frame, not the page alone
             # B15: relative, so a prefix in front of the lab (a run page's /toolpage/<PORT>/) is kept
@@ -260,6 +268,70 @@ class Handler(BaseHTTPRequestHandler):
                     kind += '; charset=utf-8'
                 return self.send(200, self._framed(file.read_bytes(), kind), kind, set_cookie)
         return self.send(404, 'not found', cookie=set_cookie)
+
+    def _tty(self, rest: str, query: str) -> None:
+        """Pass a request on to a chat's ttyd: its page and token as they are, its websocket byte for byte."""
+        key, _, sub = rest.partition('/')
+        port = TTYS.get(key)
+        if self.command != 'GET' or port is None:
+            return self.send(404, 'no such terminal')
+        where = '/' + quote(sub) + (f'?{query}' if query else '')
+        if 'websocket' not in (self.headers.get('Upgrade') or '').lower():
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            try:
+                conn.request('GET', where)
+                r = conn.getresponse()
+                status, kind, body = r.status, r.getheader('Content-Type') or 'text/plain', r.read()
+            except (OSError, http.client.HTTPException):
+                return self.send(502, 'the terminal does not answer')
+            finally:
+                conn.close()
+            return self.send(status, body, kind)
+        # a terminal takes typing, so only the lab's own page may open its socket (a browser always sends Origin)
+        origin = urlsplit(self.headers.get('Origin') or '').netloc
+        if not origin or origin not in (self.headers.get('Host'), self.headers.get('X-Forwarded-Host')):
+            return self.send(403, 'not from this lab')
+        head = [f'GET {where} HTTP/1.1', f'Host: 127.0.0.1:{port}', 'Upgrade: websocket', 'Connection: Upgrade']
+        for name in ('Sec-WebSocket-Key', 'Sec-WebSocket-Version', 'Sec-WebSocket-Protocol', 'Sec-WebSocket-Extensions'):
+            if self.headers.get(name):
+                head.append(f'{name}: ' + ' '.join(self.headers[name].split()))
+        try:
+            up = socket.create_connection(('127.0.0.1', port), timeout=10)
+            up.sendall(('\r\n'.join(head) + '\r\n\r\n').encode('latin-1'))
+            up.settimeout(None)
+        except OSError:
+            return self.send(502, 'the terminal does not answer')
+        self.close_connection = True
+
+        def hang_up() -> None:
+            for s in (up, self.connection):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+        def back() -> None:
+            try:
+                while data := up.recv(65536):
+                    if data[0] & 0x0f not in (0x09, 0x0a):  # what the agent writes is use too; ttyd's pings are not
+                        self.server.lab.used = time.monotonic()
+                    self.connection.sendall(data)
+            except OSError:
+                pass
+            hang_up()
+
+        t = threading.Thread(target=back, name='lab-tty', daemon=True)
+        t.start()
+        try:
+            while data := self.rfile.read1(65536):
+                if data[0] & 0x0f != 0x0a:  # F35: typing is use; the browser's own pongs are not
+                    self.server.lab.used = time.monotonic()
+                up.sendall(data)
+        except (OSError, ValueError):
+            pass
+        hang_up()
+        t.join(5)
+        up.close()
 
     def _top_page(self) -> bool:
         """A page the browser opens by itself, not in the lab's frame. Sec-Fetch-Dest says so when sent; over plain
@@ -305,6 +377,14 @@ class LabServer(ThreadingHTTPServer):
         self.lab = lab
         self.stopped = threading.Event()
 
+    on_close = None  # called when the lab closes, for a stop or a restart: `on_close(stopped)`
+
+    def server_close(self) -> None:
+        super().server_close()
+        go, self.on_close = self.on_close, None
+        if go is not None:
+            go(self.stopped.is_set())
+
     def stop(self) -> None:
         self.stopped.set()
         self.shutdown()
@@ -343,9 +423,10 @@ def code_print() -> str:
     return ';'.join([head, *marks])
 
 
-def restart_on_code_change(srv: LabServer) -> None:
+def restart_on_code_change(srv: LabServer, busy=None, save=None) -> None:
     """B11: a long-running lab (the run's Lab tool) kept serving the code it started with after a fix merged. Watch
-    the lab's own code; once it changes, start again with the same command, on the same port, so the fix is live."""
+    the lab's own code; once it changes, start again with the same command, on the same port, so the fix is live.
+    `busy()`: a chat's agent is at work, so wait (a restart then loses its answer); `save()`: keep the chats first."""
     first = code_print()
 
     def watch() -> None:
@@ -356,6 +437,13 @@ def restart_on_code_change(srv: LabServer) -> None:
             except OSError:  # a file being replaced: look again
                 continue
             time.sleep(0.5)  # let the rest of the change land
+            if busy is not None and busy():
+                continue
+            if save is not None:
+                try:
+                    save()
+                except Exception as e:  # the restart goes on: the last regular save stands
+                    print(f'lab: cannot save chats: {e}', file=sys.stderr, flush=True)
             srv.server_close()
             os.execv(sys.executable, [sys.executable] + sys.orig_argv[1:])
 

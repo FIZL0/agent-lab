@@ -262,10 +262,21 @@ def crop(url: str, p: dict, out: Path, exe: str | None = None) -> str:
 
 
 def pick(chat, p: dict, shoot=crop) -> dict:
-    """A pick from the page: the chip goes in the chat, the selector, styles and crop go to the agent's next turn."""
+    """A pick from the page: the chip goes in the chat, the selector, styles and crop go to the agent's next turn.
+    With `term` in it the person types in the terminal: nothing is kept for a turn, and `say` is the line the page
+    puts in Claude Code's prompt, naming a file with the rest."""
     name = chip_name(p)
     stamp = time.strftime('%Y%m%d-%H%M%S') + f'-{int(time.time() * 1000) % 1000:03d}'
     out = Path(chat.place()) / 'picks' / f'pick-{stamp}.png'
+    if p.get('term'):
+        why = shoot(page_url(chat.url), p, out) if chat.url else 'the lab URL is not known'
+        shot = str(out) if not why and out.is_file() else ''
+        note = out.with_suffix('.txt')
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(detail(p, name, shot, why) + '\n', encoding='utf-8')
+        clean = ' '.join(re.sub(r'[\x00-\x1f\x7f]', ' ', name).split())  # the page's words: no keys for a terminal
+        return {'chip': name, 'selector': str(p.get('selector') or ''), 'crop': shot, 'why': why,
+                'say': f'[Picked {clean}: {note}] '}
     # the chip shows at once; until the crop is taken, a turn sent meanwhile gets its coming path
     first = detail(p, name, f'{out} (still being taken)')
     with chat.lock:

@@ -366,10 +366,16 @@ class VariationsAdapter(lab_chat.ChatAdapter):
             if path == '/lab/chat/say':
                 said = str(body.get('text', ''))
                 if wants_variations(said):
-                    self.chat.add('person', said)
+                    pics, files = body.get('pictures'), body.get('files')
+                    line = self.chat.person_line(said, pics if isinstance(pics, list) else [],
+                                                 files if isinstance(files, list) else [])
+                    with self.chat.lock:
+                        self.chat.lines.append(line)
                     if self.chat.busy or vs.state()['busy']:
                         self.chat.add('lab', 'The agent is still at work: ask for variations again once it is done.')
                         return Answer.of_json({'ok': False, 'variations': True})
+                    with self.chat.lock:  # what is attached goes to the variations' agents, as with a plain ask
+                        self.chat.taps.extend(self.chat.attached(line))
                     threading.Thread(target=self._make, args=(said,), daemon=True).start()
                     return Answer.of_json({'ok': True, 'variations': True})
                 if vs.showing != ORIGINAL:  # a plain ask works on the chat's own page: show that one again
