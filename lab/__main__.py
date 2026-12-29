@@ -63,6 +63,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--idle', type=float, default=0, help='F35: stop after this many seconds unused (0: never)')
     a = ap.parse_args(argv)
     port = PORTS[a.chat] if a.port is None else a.port
+    if a.adapter is not None:
+        from lab.labs import find_adapter
+        a.adapter = find_adapter(a.adapter)  # F37: a project folder finds its adapter in the standard places
     try:
         adapter = StaticPage(a.page) if a.page else load(a.adapter)
     except Exception as e:  # a missing or broken adapter: say so in one line, not a traceback

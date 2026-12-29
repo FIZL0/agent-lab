@@ -47,6 +47,23 @@ See the installed version:
 
 Update by hand: `pipx upgrade agent-lab` (or `uv tool upgrade agent-lab`).
 
+## Launch it: the one way, for every project and host
+
+From the project's folder:
+
+    agent-lab open --adapter . --chat --tailnet
+
+It finds the project's adapter (`adapter.py`, `lab/adapter.py` or `tools/lab/adapter.py`), starts the Lab in the
+background (or finds it running), serves it over HTTPS on the tailnet with `tailscale serve`, on a port of its own
+for that project (10100-10899, the same every time), and prints that `https://<machine>.<tailnet>.ts.net:<port>/...`
+URL: it opens on a phone, with the page at the root of its own address. The Lab stops by itself after 15 minutes
+unused, and its tailnet address goes with it; `agent-lab stop --adapter .` stops it now.
+
+**For hosts** (agent-runner's Tools page, a project's script): run `agent-lab open --adapter <project> --chat
+--tailnet --json` and link the `url` it prints (`{"url", "local", "tailnet"}`). With Tailscale not up it exits 3 and
+gives the local URL. Do not put the Lab behind your own web server under a prefix: its page and the project's page
+use root addresses. `lab/proxy.py` is that old way, kept only for hosts not yet moved.
+
 ## The rule
 
 The lab never reaches or changes a project's real state. Every request the page sends is answered by the project's
