@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: the Lab's tailnet link no longer gives 502 after the Lab restarts itself on a new port (B23)
 ## 0.2.0
 
 - Added: agent-lab open --tailnet serves the Lab over HTTPS on the tailnet and prints its URL, the one way hosts launch the lab (F37)

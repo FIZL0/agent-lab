@@ -85,5 +85,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check('no tailnet: exit 3 and the local URL', r.returncode == 3 and r.stdout.strip().startswith('http://127.0.0.1'))
     run('stop', '--adapter', str(proj))
 
+    # B23: a Lab that restarted on a new port gets its tailnet address pointed at it again
+    log.write_text('')
+    pd = tmp / 'pd'
+    pd.mkdir()
+    (pd / 'tailnet.json').write_text(json.dumps({'port': 10500, 'url': 'https://x:10500/', 'local': 'http://127.0.0.1:1111/lab/chat?t=lab'}))
+    os.environ.update(PATH=env['PATH'], TS_LOG=str(log))
+    (bin_dir / 'tailscale').write_text(STUB)
+    moved = labs.tailnet_repoint(pd, 2222)
+    rec = json.loads((pd / 'tailnet.json').read_text())
+    check('a new port is re-pointed', moved and 'serve --bg --https=10500 http://127.0.0.1:2222' in log.read_text()
+          and rec['local'] == 'http://127.0.0.1:2222/lab/chat?t=lab')
+    check('the same port is left alone', not labs.tailnet_repoint(pd, 2222))
+
 print('FAILED' if failed else 'all ok')
 sys.exit(1 if failed else 0)

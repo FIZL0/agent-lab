@@ -187,6 +187,7 @@ def keep(srv, chats, state: Path | None, url: str, idle: float, look: float = 5.
     pdir = state.parent.parent if state else None
     if pdir:
         write_running(pdir, {'pid': os.getpid(), 'port': srv.server_address[1], 'url': url, 'lab': state.name})
+        tailnet_repoint(pdir, srv.server_address[1])
     def on_term(*_):
         raise KeyboardInterrupt
 
@@ -280,6 +281,27 @@ def tailnet_on(pdir: Path, source: Path, local: str) -> str:
     url = f'https://{name}:{port}{u.path or "/"}' + (f'?{u.query}' if u.query else '')
     (pdir / 'tailnet.json').write_text(json.dumps({'port': port, 'url': url, 'local': local}))
     return url
+
+
+def tailnet_repoint(pdir: Path, port: int) -> bool:
+    """B23: a Lab that restarted itself (an update's execv) listens on a new port: point the project's tailscale
+    serve at it again. True when it was re-pointed."""
+    from urllib.parse import urlsplit, urlunsplit
+    f = pdir / 'tailnet.json'
+    try:
+        rec = json.loads(f.read_text())
+        u = urlsplit(rec['local'])
+        if u.port == port:
+            return False
+        r = tailscale('serve', '--bg', f"--https={rec['port']}", f'http://127.0.0.1:{port}')
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+    if r.returncode != 0:
+        print(f'lab: tailscale serve failed: {r.stderr.strip()}', file=sys.stderr, flush=True)
+        return False
+    rec['local'] = urlunsplit(u._replace(netloc=f'{u.hostname}:{port}'))
+    f.write_text(json.dumps(rec))
+    return True
 
 
 def tailnet_off(pdir: Path) -> None:
