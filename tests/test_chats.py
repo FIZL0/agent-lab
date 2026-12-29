@@ -232,7 +232,8 @@ try:
                     check(shows(3, ['make it blue'], ['make it red'], ['make it blue'], ['make it red']),
                           'browser: clicking the second chat shows its page and its lines', (seen(), posts()))
                     click("document.getElementById('chatnew').click()")
-                    check(shows(4, ['Hello'], ['make it red', 'make it blue'], [], ['make it red', 'make it blue']),
+                    # F39b: Keep put the first chat's change (make it red) into the project's branch on purpose
+                    check(shows(4, ['Hello', 'make it red'], ['make it blue'], [], ['make it red', 'make it blue']),
                           'browser: + Chat adds a chat and shows the project page with no lines', (seen(), posts()))
                     check(seen().get('open') == 3, 'browser: the new chat is the one marked open', seen())
                     click(ROW_JS % 0)
