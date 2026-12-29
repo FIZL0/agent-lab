@@ -1,6 +1,9 @@
 <aside id="chat" aria-label="Chat"><header><b>Chat</b><button type="button" id="termb" title="Open this chat's session in a terminal">Terminal</button><button type="button" id="chatx" aria-label="Close the chat">&times;</button></header>
+<div id="ctabs" role="tablist"><button type="button" role="tab" id="tabchat" aria-selected="true">Chat</button><button type="button" role="tab" id="tabchanges" aria-selected="false">Changes</button></div>
 <div id="lines"></div>
-<section id="changes" aria-label="Changes" hidden><div class="row"><b>Changes</b><span class="gap"></span><button type="button" id="keepall">Keep all</button><button type="button" id="removeall">Remove all</button></div><ul id="items"></ul></section>
+<div id="changeview" role="tabpanel" aria-label="Changes" hidden>
+<section id="changes" aria-label="Not kept yet" hidden><div class="row"><b>Not kept yet</b><span class="gap"></span><button type="button" id="keepall">Keep all</button><button type="button" id="removeall">Remove all</button></div><ul id="items"></ul></section>
+<p id="noturns">No changes yet. Each message that changes the page is listed here with what it changed.</p><div id="turns"></div></div>
 <form id="say"><div id="chips" hidden></div><textarea id="text" rows="3" placeholder="Ask for a change"></textarea><div class="row">
 <button type="button" id="tapb" title="Then tap a part of the page">Tap</button>
 <button type="button" id="mic" title="Say it: the words go into the box" hidden>Mic</button>
@@ -41,11 +44,88 @@ body.chatting>div#lab{margin-right:360px}
 #chat #chips .chip button{position:absolute;top:-6px;right:-6px;min-height:0;width:22px;height:22px;padding:0;border-radius:50%;line-height:1}
 #say.drop{border-color:var(--accent)}
 #term{flex:1;border:0;width:100%;background:#000}#chat #termb.on{border-color:var(--accent);color:var(--accent)}
-#chat.terming #lines,#chat.terming #say{display:none}
-#changes{margin:0 var(--s2);padding:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);max-height:30vh;overflow:auto}#changes[hidden]{display:none}
+/* Chat | Changes, under the chat list (which is put in just before #lines) */
+#chat header{order:-2}#chats{order:-1}
+#ctabs{display:flex;flex:none;border-bottom:1px solid var(--line);padding:0 var(--s3)}
+#chat #ctabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--muted)}
+#chat #ctabs button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
+#changeview{flex:1;min-height:0;overflow:auto;padding:var(--s3)}#changeview[hidden],#lines[hidden],#noturns[hidden]{display:none}
+#noturns{margin:0;color:var(--muted);font-size:var(--fs-m)}
+#turns .turn{border:1px solid var(--line2);border-radius:var(--r-m);padding:var(--s2) var(--s3);margin-bottom:var(--s2)}#turns .turn.at{border-color:var(--accent)}
+#turns .asked{margin:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#turns time,#turns small{color:var(--muted);font-size:var(--fs-s)}#turns .file{margin-top:var(--s2);font-size:var(--fs-m);overflow-wrap:anywhere}
+#turns details{font-size:var(--fs-s)}#turns pre{margin:var(--s1) 0 0;max-height:40vh;overflow:auto;white-space:pre-wrap;font-family:var(--mono)}
+#turns pre .add{background:rgba(46,160,67,.18)}#turns pre .del{background:rgba(248,81,73,.18)}
+#chat #lines .seechange{display:block;margin-top:var(--s2);font-size:var(--fs-m)}
+#chat.terming #lines,#chat.terming #say,#chat.terming #ctabs,#chat.terming #changeview{display:none}
+#changes{margin:0 0 var(--s3);padding:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m)}#changes[hidden]{display:none}
 #changes .row{display:flex;gap:var(--s2);align-items:center}#changes .gap{flex:1}
 #items{list-style:none;margin:var(--s1) 0 0;padding:0}#items li{display:flex;gap:var(--s2);align-items:center;padding:var(--s1) 0;font-size:var(--fs-m)}#items li span{flex:1;overflow-wrap:anywhere}#items small{color:var(--muted,#777);font-size:var(--fs-s,.8em)}#items details{font-size:var(--fs-s,.8em)}#items pre{margin:var(--s1) 0 0;max-height:20vh;overflow:auto;white-space:pre-wrap;font-family:monospace}#items pre .add{background:rgba(46,160,67,.18)}#items pre .del{background:rgba(248,81,73,.18)}#termerr{margin:var(--s2) var(--s3);color:var(--bad,#b3261e);font-size:var(--fs-m)}
 @media (max-width:759px){#chat{width:100%;border-left:0}body.chatting>div#lab{margin-right:0}}</style><script>
+/* the try-out: only in a lab shown inside a lab (adapters/agent_lab moves the page's quoted lab addresses, so `at`
+   differs there). No agent works inside, so this answers the inner chat: each message makes an example change, shown
+   live in the inner frame and listed under Changes; Keep, Remove and the chat tabs work on it. It lives in this browser
+   tab (sessionStorage): no file is written and no task is filed, whatever is pressed. Requests are named with _ for /
+   here (chat_say), as the adapter would move the quoted addresses too. */
+(()=>{const at='/lab/';if(at.startsWith('/lab'))return;
+const real=window.fetch.bind(window),frame=document.getElementById('f'),KEY='labTryout',NOTE='An example: no file is changed.';
+const COLOURS={green:'#3f9d68',blue:'#4a86e8',purple:'#9a6fe0',red:'#d9534f',pink:'#d9659b',yellow:'#c9a227',teal:'#2f9c95'};
+const now=()=>Math.floor(Date.now()/1000);
+let st=null;try{st=JSON.parse(sessionStorage.getItem(KEY));}catch(e){}
+const save=()=>{try{sessionStorage.setItem(KEY,JSON.stringify(st));}catch(e){}};
+const chat=(id,name,lines)=>({id,name,lines:lines||[],asks:[],doing:[],turns:[],changes:[],busy:false});
+const open=()=>st.chats.find(c=>c.id===st.open);
+const ready=(async()=>{if(!st){const get=async u=>(await real(at+u)).json(),l=await get('chats'),lines=await get('chat'+'/lines');
+  st={n:l.length,open:(l.find(c=>c.open)||l[0]).id,chats:l.map(c=>chat(c.id,c.name,c.open?lines:[]))};save();}
+ for(const c of st.chats){c.asks.unshift(...c.doing);c.doing=[];c.busy=false;work(c);}  // a turn a reload cut off runs again
+ paint();})();
+/* the open chat's changes, as one style element in the inner page; put in again at each load of it */
+function paint(){const d=frame.contentDocument;if(!st||!d||!d.head)return;let e=d.getElementById('lab-tryout');
+ if(!e){e=d.createElement('style');e.id='lab-tryout';d.head.append(e);}e.textContent=open().changes.map(x=>x.css).join('\n');}
+frame.addEventListener('load',paint);
+/* what a message changes: the colour, size or corners it names, else the next example in turn */
+function example(said,n){const w=said.toLowerCase(),named=Object.keys(COLOURS).find(k=>new RegExp('\\b'+k+'\\b').test(w));
+ const colour=k=>['Changed the accent colour to '+k,':root,:root *{--accent:'+COLOURS[k]+' !important}'];
+ const size=z=>['Made everything '+(z>1?'bigger':'smaller'),'body{zoom:'+z+' !important}'];
+ const corners=r=>['Made the buttons '+(r?'round':'square'),'button{border-radius:'+r+'px !important}'];
+ if(named)return colour(named);
+ if(/\b(small|smaller|tighter|compact)\b/.test(w))return size(.9);
+ if(/\b(big|bigger|large|larger|easier)\b/.test(w))return size(1.1);
+ if(/\bsquare/.test(w))return corners(0);
+ if(/\bround/.test(w))return corners(22);
+ return [colour('green'),corners(22),size(1.1),colour('blue'),corners(0),size(.9)][n%6];}
+function work(c){if(c.busy||!c.asks.length)return;c.busy=true;c.doing=c.asks.splice(0);for(const l of c.lines)delete l.queued;
+ setTimeout(()=>{const id=c.turns.length+1,asked=c.doing.join('\n'),[summary,css]=example(asked,id-1),name='example-'+id+'.css';
+  const x={path:name,name:'New file: '+name,file:name+' (not on disk)',summary,css,diff:'--- /dev/null\n+++ '+name+'\n@@ -0,0 +1 @@\n+'+css};
+  c.changes.push(x);c.turns.push({id,asked,at:now(),files:[x]});
+  c.lines.push({who:'agent',text:summary+'. '+NOTE,at:now(),turn:id,changed:1});
+  c.doing=[];c.busy=false;save();paint();work(c);},1500);}
+function say(c,text){const line={who:'person',text:text||'(a picture)',at:now()};if(c.busy)line.queued=true;
+ if(c.name==='New chat')c.name=line.text.slice(0,40);c.lines.push(line);c.asks.push(line.text);work(c);return {ok:true};}
+function settle(c,word,on){const got=c.changes.filter(x=>!x.kept&&on(x));
+ if(word==='Kept')for(const x of got)x.kept=true;else c.changes=c.changes.filter(x=>!got.includes(x));
+ c.lines.push({who:'lab',text:got.length?word+': '+got.map(x=>x.summary).join(', ')+'. '+NOTE:'Nothing to '+(word==='Kept'?'keep.':'remove.'),at:now()});
+ return {ok:!!got.length};}
+function fresh(){const c=chat('c'+(++st.n),'New chat');st.chats.push(c);st.open=c.id;return c;}
+const ANSWERS={
+ chats:(b,c)=>st.chats.map(x=>({id:x.id,name:x.name,open:x===c,busy:x.busy})),
+ chats_new:()=>({id:fresh().id}),
+ chats_open:(b,c,one)=>{if(one)st.open=one.id;return {id:b.id};},
+ chats_rename:(b,c,one)=>{if(one)one.name=String(b.title||'').trim()||one.name;return {id:b.id};},
+ chats_remove:(b,c,one)=>{st.chats=st.chats.filter(x=>x!==one);if(!st.chats.length)fresh();else if(one===c)st.open=st.chats[0].id;return {id:b.id};},
+ chat_lines:(b,c)=>c.lines,chat_turns:(b,c)=>c.turns,chat_items:(b,c)=>c.changes.filter(x=>!x.kept),
+ chat_say:(b,c)=>say(c,String(b.text||'').trim()),
+ chat_keep:(b,c)=>settle(c,'Kept',x=>!b.only||b.only.includes(x.path)),
+ chat_remove:(b,c)=>settle(c,'Removed',x=>!b.path||x.path===b.path),
+ chat_tap:async(b,c,one,send)=>{const r=await (await send()).json();c.lines.push({who:'tap',text:r.line||'Tapped.',at:now()});return r;}};
+window.fetch=async function(u,o){const what=typeof u==='string'&&u.startsWith(at)?u.slice(at.length).replace('/','_'):'';
+ if(!Object.hasOwn(ANSWERS,what))return real(u,o);
+ await ready;const b=o&&o.body?JSON.parse(o.body):{};
+ const got=await ANSWERS[what](b,open(),st.chats.find(x=>x.id===b.id),()=>real(u,o));
+ if(!/^(chats|chat_(lines|turns|items))$/.test(what)){save();paint();}
+ return new Response(JSON.stringify(got),{headers:{'Content-Type':'application/json'}});};
+})();
+</script><script>
 let tapping=false;const fr=document.getElementById('f'),side=document.getElementById('chat');
 function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});}
 /* the sidebar: a Chat button in the lab's bar opens and closes it; open at first on a wide window, closed on a narrow one */
@@ -113,21 +193,22 @@ box.addEventListener('input',keepDraft);
 document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onresult=null;rec.stop();}
  const said=box.value,sent=pics.slice();if(!said.trim()&&!sent.length)return;box.value='';pics=[];showPics();keepDraft();
  /* Working… from Send until an agent or lab line comes after it; an error when the send does not get through */
- working=true;waitFrom=answers;stateSay('Working…');
+ working=true;waitFrom=answers;stateSay(WORKING);showTab(false);
  post('chat/say',{text:said,pictures:sent}).then(r=>{if(!r.ok)throw new Error('the lab answered '+r.status);})
   .catch(e=>{working=false;box.value=box.value||said;if(!pics.length){pics=sent;showPics();}keepDraft();
    stateSay('Your message was not sent: '+(e&&e.message||e)+'. Is the lab still running?',true);});};
 box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();document.getElementById('say').requestSubmit();}});
 document.getElementById('keep').onclick=()=>post('chat/keep',{});
 /* F27d: the change list: each file the chat changed, with Keep and Remove, and Keep all and Remove all */
+function diffBox(x){const d=document.createElement('details'),sm=document.createElement('summary'),pre=document.createElement('pre');sm.textContent='Show the change';
+ for(const ln of (x.diff||'').split('\n')){const r=document.createElement('div');r.textContent=ln;if(ln[0]==='+'&&!ln.startsWith('+++'))r.className='add';else if(ln[0]==='-'&&!ln.startsWith('---'))r.className='del';pre.append(r);}
+ d.append(sm,pre);return d;}
 const itemsEl=document.getElementById('items'),changesEl=document.getElementById('changes');let seenItems='';
 async function items(){let l=[];try{l=await (await post('chat/items',{})).json();}catch(e){return;}
  const k=JSON.stringify(l);if(k===seenItems)return;seenItems=k;changesEl.hidden=!l.length;
  itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.summary||x.name;
   const fn=document.createElement('small');fn.textContent=x.file||'';s.append(document.createElement('br'),fn);
-  const d=document.createElement('details'),sm=document.createElement('summary'),pre=document.createElement('pre');sm.textContent='Show the change';
-  for(const ln of (x.diff||'').split('\n')){const r=document.createElement('div');r.textContent=ln;if(ln[0]==='+'&&!ln.startsWith('+++'))r.className='add';else if(ln[0]==='-'&&!ln.startsWith('---'))r.className='del';pre.append(r);}
-  d.append(sm,pre);s.append(d);
+  s.append(diffBox(x));
   const kb=document.createElement('button'),rb=document.createElement('button');kb.type=rb.type='button';kb.textContent='Keep';rb.textContent='Remove';
   kb.setAttribute('aria-label','Keep '+x.name);rb.setAttribute('aria-label','Remove '+x.name);
   kb.onclick=()=>post('chat/keep',{only:[x.path]}).then(items);rb.onclick=()=>post('chat/remove',{path:x.path}).then(items);
@@ -135,6 +216,24 @@ async function items(){let l=[];try{l=await (await post('chat/items',{})).json()
 document.getElementById('keepall').onclick=()=>post('chat/keep',{}).then(items);
 document.getElementById('removeall').onclick=()=>{if(confirm('Remove every change the chat made?'))post('chat/remove',{}).then(items);};
 setInterval(items,2000);items();
+/* the Changes tab: what each message changed, newest first; a reply that changed files opens it at its own entry */
+const WORKING='Working… The page updates once, when it is done.';
+const tabChat=document.getElementById('tabchat'),tabChanges=document.getElementById('tabchanges'),turnsEl=document.getElementById('turns');
+function showTab(on,id){document.getElementById('changeview').hidden=!on;document.getElementById('lines').hidden=on;
+ tabChat.setAttribute('aria-selected',String(!on));tabChanges.setAttribute('aria-selected',String(on));
+ for(const t of turnsEl.children)t.classList.toggle('at',on&&t.dataset.id===String(id));
+ const at=on&&turnsEl.querySelector('.at');if(at)at.scrollIntoView({block:'nearest'});
+ if(!on)document.getElementById('lines').scrollTop=1e9;}
+tabChat.onclick=()=>showTab(false);tabChanges.onclick=()=>showTab(true);
+async function turns(){let l;try{l=await (await post('chat/turns',{})).json();}catch(e){return;}
+ if(!Array.isArray(l))l=[];tabChanges.textContent=l.length?'Changes ('+l.length+')':'Changes';
+ document.getElementById('noturns').hidden=!!l.length;
+ turnsEl.replaceChildren(...l.slice().reverse().map(t=>{const a=document.createElement('article'),p=document.createElement('p'),w=document.createElement('time');
+  a.className='turn';a.dataset.id=t.id;p.className='asked';p.textContent=t.asked;p.title=t.asked;
+  w.textContent=new Date(t.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});a.append(p,w);
+  for(const x of t.files){const f=document.createElement('div'),n=document.createElement('small');f.className='file';
+   f.textContent=x.summary;n.textContent=x.file;f.append(document.createElement('br'),n,diffBox(x));a.append(f);}
+  return a;}));}
 const state=document.createElement('p');state.id='chatstate';state.setAttribute('role','status');state.hidden=true;document.getElementById('lines').appendChild(state);let working=false,waitFrom=0,answers=0,offline=false;
 function stateSay(t,bad){state.textContent=t||'';state.hidden=!t;state.classList.toggle('bad',!!bad);}
 /* an agent's reply as markdown: ported from agent-runner's page renderer (010-plan.logic.js explainBlocks/explainInline/explainTable/explainHTML), unchanged */
@@ -188,11 +287,14 @@ const md=s=>explainHTML(explainBlocks(s));
 let seenLines=-1,seenKey='';async function lines(){try{const l=await (await fetch('chat/lines')).json();
  const k=l.map(x=>x.queued?1:0).join('');
  answers=l.filter(x=>x.who==='agent'||x.who==='lab').length;
- if(offline){offline=false;stateSay(working?'Working…':'');}
+ if(offline){offline=false;stateSay(working?WORKING:'');}
  if(working&&answers>waitFrom){working=false;stateSay('');}
- if(l.length!==seenLines||k!==seenKey){seenLines=l.length;seenKey=k;
+ if(l.length!==seenLines||k!==seenKey){seenLines=l.length;seenKey=k;turns();
  const out=document.getElementById('lines');out.replaceChildren(...l.map(x=>{const p=document.createElement('p');
- if(x.who==='agent'){const d=document.createElement('div');d.className='agent';d.innerHTML=md(x.text);return d;}
+ if(x.who==='agent'){const d=document.createElement('div');d.className='agent';d.innerHTML=md(x.text);
+  if(x.turn){const b=document.createElement('button');b.type='button';b.className='seechange';
+   b.textContent=x.changed+(x.changed===1?' file':' files')+' changed: see what';b.onclick=()=>turns().then(()=>showTab(true,x.turn));d.append(b);}
+  return d;}
  if(x.who==='person'&&(x.pictures||x.queued)){const d=document.createElement('div');d.className='person'+(x.queued?' queued':'');
   if(x.text){const t=document.createElement('p');t.textContent=x.text;d.append(t);}
   if(x.pictures&&x.pictures.length){const g=document.createElement('div');g.className='pics';

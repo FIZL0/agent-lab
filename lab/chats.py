@@ -205,6 +205,11 @@ class ChatsAdapter(Adapter):
     def example(self):
         return self.inner.example()
 
+    def hold(self) -> bool:
+        """The open chat's agent is mid-edit: the frame waits for the end of its turn."""
+        open_ = self.chats.open
+        return bool(open_ and open_.editing)
+
     def answer(self, request: Request) -> Answer | None:
         method, path, chats = request.method.upper(), request.path, self.chats
         if method == 'GET' and path == '/lab/chat':

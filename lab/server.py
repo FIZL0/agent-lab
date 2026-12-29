@@ -44,11 +44,14 @@ POLLS = ('/lab/print', '/chat/lines', '/lab/chats', '/lab/view/screen', '/lab/sl
 
 
 def page_print(adapter: Adapter) -> str:
-    """A print of the adapter's watched files as they are on disk now."""
+    """A print of the adapter's watched files as they are on disk now: their contents, and their names from the folder
+    they share. Not their full paths: a chat's first message moves the page to a worktree, and the same files there are
+    no change, so the frame must not reload."""
     h = hashlib.sha256()
-    for p in adapter.watch():
-        p = Path(p)
-        h.update(str(p).encode())
+    files = [Path(p).absolute() for p in adapter.watch()]
+    top = os.path.commonpath([p.parent for p in files]) if files else ''
+    for p in files:
+        h.update(p.relative_to(top).as_posix().encode() + b'\0')
         try:
             h.update(p.read_bytes())
         except OSError:  # gone or unreadable right now: that is a change too
@@ -70,7 +73,11 @@ class Lab:
         self.fresh()
 
     def fresh(self) -> bool:
-        """Take the print again; True when the watched files changed."""
+        """Take the print again; True when the watched files changed. While the adapter's `hold()` (optional) is true,
+        as when the shown chat's agent is mid-edit, the print stays: the frame reloads once, when the work is done."""
+        hold = getattr(self.adapter, 'hold', None)
+        if self.print and hold is not None and hold():
+            return False
         now = page_print(self.adapter)
         with self.lock:
             if now == self.print:

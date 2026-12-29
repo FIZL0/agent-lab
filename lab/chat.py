@@ -15,8 +15,9 @@
   element goes in the chat as a chip ("the Needs you card"), and the agent gets its selector, styles and a crop
   screenshot (lab/inspect_pick.py).
 - Say: what you write (with the tapped elements) goes to an agent (`claude -p`) working in a lab worktree of the
-  project (a git worktree on a lab/* branch); the lab then shows that worktree's page, so the page reloads when the
-  agent edits it.
+  project (a git worktree on a lab/* branch); the lab then shows that worktree's page, which reloads once at the end
+  of the agent's turn, not at each edit.
+- Changes: a tab beside Chat lists what each message changed, file by file; a reply that changed files links to it.
 - View: the chat page tells the lab what the person's frame shows (lab/view.js), and the prompt gives the agent that
   screen and `python3 -m lab.view` to see it in its own headless browser: screenshots, and recordings of a tap.
 - Keep it: commits the change on the lab branch and saves it as a patch. Filing a task that applies it is the
@@ -175,6 +176,8 @@ class Chat:
         self.taps: list[str] = []
         self.lock = threading.Lock()
         self.busy = False
+        self.editing = False  # an agent's turn is running: the frame does not reload until it ends
+        self.turns: list[dict] = []  # what each turn changed: {id, asked, at, files}, for the Changes tab
         self.waiting: list[str] = []
         self.queued: list[dict] = []  # the person's lines not yet given to the agent
         self.agent = list(agent) if agent is not None else AGENT
@@ -212,9 +215,9 @@ class Chat:
         else:
             self.adapter.page_dir = Path(wt) / self.page_rel
 
-    def add(self, who: str, text: str) -> None:
+    def add(self, who: str, text: str, **more) -> None:
         with self.lock:
-            self.lines.append({'who': who, 'text': text, 'at': int(time.time())})
+            self.lines.append({'who': who, 'text': text, 'at': int(time.time()), **more})
 
     def tap(self, t: dict) -> str:
         """A tap: the person sees it in plain words; the selector detail goes only to the agent's prompt."""
@@ -310,6 +313,7 @@ class Chat:
             self.busy = True
 
         def go() -> None:
+            turned = False
             while True:
                 with self.lock:  # every message and tap so far goes in this turn; later ones in the next
                     asks, taps = self.waiting[:], self.taps[:]
@@ -321,8 +325,13 @@ class Chat:
                     if not asks:
                         self.busy = False
                         return
+                if turned:  # a queued message comes next: let the frame show the last turn's edits first
+                    time.sleep(3 * server.LOOK)
+                turned = self.editing = True
+                before = ''
                 try:
                     wt = self.make_worktree()
+                    before = self.tree()
                     first = not self.session
                     r = subprocess.run(self.agent + self.session_args() + [self.prompt('\n'.join(asks), taps)], cwd=wt, env=agent_env(),
                                        capture_output=True, text=True, timeout=1800)
@@ -331,14 +340,47 @@ class Chat:
                         self.session = ''
                     if r.returncode and (r.stderr or '').strip():  # a failed turn says why, beside what it said
                         out = (out + '\n\n' if out else '') + r.stderr.strip()[-2000:]
-                    self.add('agent', out or '(no answer)')
+                    self.add('agent', out or '(no answer)', **self.turn_changes(before, asks))
                 except Exception as e:  # shown in the chat, the lab goes on
-                    self.add('lab', f'The agent did not run: {e}')
+                    self.add('lab', f'The agent did not run: {e}', **self.turn_changes(before, asks))
+                finally:
+                    self.editing = False
 
         t = threading.Thread(target=go, name='lab-agent', daemon=True)
         t.start()
         if wait:
             t.join()
+
+    def tree(self) -> str:
+        """The git tree of the page files as they are in the lab worktree now, taken through an index of its own; ''
+        when git cannot say."""
+        index = self.place() / f'.turn-{os.getpid()}-{threading.get_ident()}'
+        env = dict(os.environ, GIT_INDEX_FILE=str(index))
+
+        def g(*args) -> str:
+            return subprocess.run(['git', *args], cwd=self.worktree, env=env, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+        try:
+            index.parent.mkdir(parents=True, exist_ok=True)
+            g('read-tree', 'HEAD')
+            g('add', '-A', '--', *self.paths())
+            return g('write-tree')
+        except (OSError, subprocess.SubprocessError):
+            return ''
+        finally:
+            index.unlink(missing_ok=True)
+
+    def turn_changes(self, before: str, asks: list[str]) -> dict:
+        """Keep what this turn changed since the tree `before`, under the messages it answers; returns what its chat
+        line says of it ({turn, changed}), or {} when it changed nothing."""
+        after = self.tree() if before else ''
+        files = self.described(before, after) if after and after != before else []
+        if not files:
+            return {}
+        with self.lock:
+            n = len(self.turns) + 1
+            self.turns.append({'id': n, 'asked': '\n'.join(asks), 'at': int(time.time()), 'files': files})
+        return {'turn': n, 'changed': len(files)}
 
     def changed(self) -> list[str]:
         """The files the lab changed, staged, one path each (new folders and renames as their files)."""
@@ -350,9 +392,11 @@ class Chat:
 
     def items(self) -> list[dict]:
         """F27d: the change list: each file the chat's changes made, changed or removed in the lab worktree, in plain words."""
-        if not self.changed():
-            return []
-        out = git('diff', '--cached', '--name-status', '--no-renames', cwd=self.worktree, check=False)
+        return self.described('--cached') if self.changed() else []
+
+    def described(self, *which: str) -> list[dict]:
+        """Each file of `git diff <which>`, in plain words, with its diff."""
+        out = git('diff', *which, '--name-status', '--no-renames', cwd=self.worktree, check=False)
         got = []
         for ln in out.splitlines():
             st, _, path = ln.partition('\t')
@@ -360,7 +404,7 @@ class Chat:
                 continue
             kind = {'A': 'new', 'D': 'removed'}.get(st[:1], 'changed')
             word = {'new': 'New file', 'removed': 'Removed file', 'changed': 'Changed file'}[kind]
-            diff = git('diff', '--cached', '--no-renames', '--', path, cwd=self.worktree, check=False)
+            diff = git('diff', *which, '--no-renames', '--', path, cwd=self.worktree, check=False)
             got.append({'path': path, 'kind': kind, 'name': f'{word}: {Path(path).name} (in {Path(path).parent.as_posix()})',
                         'summary': change_summary(kind, diff), 'file': f'{Path(path).name} (in {Path(path).parent.as_posix()})',
                         'diff': diff[:20000]})
@@ -517,6 +561,10 @@ class ChatAdapter(Adapter):
     def example(self):
         return self.inner.example()
 
+    def hold(self) -> bool:
+        """The agent is mid-edit: the frame waits for the end of its turn."""
+        return self.chat.editing
+
     def answer(self, request: Request) -> Answer | None:
         method, path, chat = request.method.upper(), request.path, self.chat
         if method == 'GET' and path == '/lab/chat':
@@ -560,6 +608,9 @@ class ChatAdapter(Adapter):
                 return Answer.of_json(chat.keep(str(body.get('title', '')), only))
             if path == '/lab/chat/items':
                 return Answer.of_json(chat.items())
+            if path == '/lab/chat/turns':
+                with chat.lock:
+                    return Answer.of_json(list(chat.turns))
             if path == '/lab/chat/remove':
                 return Answer.of_json(chat.remove(str(body.get('path', ''))))
             return Answer.of_json({'error': 'no such lab route'}, 404)
