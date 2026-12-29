@@ -759,9 +759,11 @@ def apply_kept(root: Path, wt: Path, patch: Path) -> tuple[str, bool]:
         why = 'committing it there conflicted'
     for three in ([], ['--3way']):
         r = subprocess.run(['git', 'apply', *three, str(patch)], cwd=root, capture_output=True, text=True)
-        if r.returncode == 0:
+        # T46: --3way that leaves conflict marks exits 1, yet the change is in the files, marked
+        marked = bool(three) and 'with conflicts' in r.stderr.lower()
+        if r.returncode == 0 or marked:
             return (f'put into your files on {on} as uncommitted edits, not committed, because {why}'
-                    + (' (check the conflict marks)' if three and 'conflict' in r.stderr.lower() else '')), True
+                    + (' (check the conflict marks)' if marked else '')), True
     return f'{why}, and the patch did not apply to your files: {(r.stderr or r.stdout).strip()}', False
 
 
