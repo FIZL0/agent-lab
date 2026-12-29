@@ -14,6 +14,11 @@
   a chat reply in progress is. It saves its chats on the way out and takes its running.json with it. A running.json
   whose process is gone is removed when seen, and git worktrees a removed folder left are pruned.
 - A host (a tool that offers Labs) only runs `agent-lab open ...` and opens the URL it prints.
+- F37, the one way every project and host launches the lab: `agent-lab open --adapter . --chat --tailnet [--json]`.
+  --adapter takes the project folder (its adapter is found at adapter.py, lab/adapter.py or tools/lab/adapter.py).
+  --tailnet also serves the Lab over HTTPS on the tailnet (tailscale serve, a stable port per project, 10100-10899),
+  so a phone reaches it at its own address, page at the root; that https URL is printed. The tailnet address ends
+  when the Lab stops (idle, `agent-lab stop`). --json prints {"url", "local", "tailnet"} on one line.
 """
 from __future__ import annotations
 
@@ -182,6 +187,7 @@ def keep(srv, chats, state: Path | None, url: str, idle: float, look: float = 5.
     pdir = state.parent.parent if state else None
     if pdir:
         write_running(pdir, {'pid': os.getpid(), 'port': srv.server_address[1], 'url': url, 'lab': state.name})
+        tailnet_repoint(pdir, srv.server_address[1])
     def on_term(*_):
         raise KeyboardInterrupt
 
@@ -208,13 +214,108 @@ def keep(srv, chats, state: Path | None, url: str, idle: float, look: float = 5.
                 print(f'lab: cannot save chats: {e}', file=sys.stderr, flush=True)
         if pdir:
             drop_running(pdir, os.getpid())
+            tailnet_off(pdir)  # F37: no tailnet address left pointing at a stopped Lab
         srv.stop()
 
 
 # --- the commands ---
 
+ADAPTER_PLACES = ('adapter.py', 'lab/adapter.py', 'tools/lab/adapter.py')  # F37: where a project keeps its adapter
+
+
+def find_adapter(path: Path) -> Path:
+    """F37: the adapter for `path`: an adapter.py as given, or the first of ADAPTER_PLACES in a project folder that
+    defines ADAPTER (agent-lab's own lab/adapter.py is the core, not an adapter). `path` itself when none is found."""
+    path = Path(path)
+    if not path.is_dir():
+        return path
+    for rel in ADAPTER_PLACES:
+        f = path / rel
+        try:
+            if f.is_file() and re.search(r'^ADAPTER\s*[:=]', f.read_text(errors='replace'), re.M):
+                return f
+        except OSError:
+            continue
+    return path
+
+
 def source_of(a) -> tuple[str, Path]:
-    return ('--page', a.page.resolve()) if a.page else ('--adapter', a.adapter.resolve())
+    return ('--page', a.page.resolve()) if a.page else ('--adapter', find_adapter(a.adapter).resolve())
+
+
+# --- F37: the Lab on the tailnet, over HTTPS, so a phone reaches it (tailscale serve) ---
+
+TAILNET_PORTS = (10100, 10899)  # a project's stable HTTPS port is in this range (iFizBox's own 10000-10004 stay free)
+
+
+def tailnet_port(source: Path) -> int:
+    lo, hi = TAILNET_PORTS
+    return lo + int(hashlib.sha256(project_key(source).encode()).hexdigest(), 16) % (hi - lo + 1)
+
+
+def tailscale(*args, timeout: float = 20.0) -> subprocess.CompletedProcess:
+    return subprocess.run(['tailscale', *args], capture_output=True, text=True, timeout=timeout)
+
+
+def tailnet_name() -> str:
+    """This machine's name on the tailnet (host.tailnet.ts.net); RuntimeError when Tailscale is not up."""
+    try:
+        r = tailscale('status', '--json')
+        name = (json.loads(r.stdout).get('Self') or {}).get('DNSName', '').rstrip('.') if r.returncode == 0 else ''
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        raise RuntimeError(f'tailscale is not available: {e}') from e
+    if not name:
+        raise RuntimeError('tailscale is not up: ' + (r.stderr.strip() or 'no name on the tailnet'))
+    return name
+
+
+def tailnet_on(pdir: Path, source: Path, local: str) -> str:
+    """Serve the running Lab at `local` on the tailnet over HTTPS; its https URL (same path and query)."""
+    from urllib.parse import urlsplit
+    u = urlsplit(local)
+    port = tailnet_port(source)
+    name = tailnet_name()
+    r = tailscale('serve', '--bg', f'--https={port}', f'http://127.0.0.1:{u.port}')
+    if r.returncode != 0:
+        raise RuntimeError('tailscale serve failed: ' + (r.stderr.strip() or r.stdout.strip()))
+    url = f'https://{name}:{port}{u.path or "/"}' + (f'?{u.query}' if u.query else '')
+    (pdir / 'tailnet.json').write_text(json.dumps({'port': port, 'url': url, 'local': local}))
+    return url
+
+
+def tailnet_repoint(pdir: Path, port: int) -> bool:
+    """B23: a Lab that restarted itself (an update's execv) listens on a new port: point the project's tailscale
+    serve at it again. True when it was re-pointed."""
+    from urllib.parse import urlsplit, urlunsplit
+    f = pdir / 'tailnet.json'
+    try:
+        rec = json.loads(f.read_text())
+        u = urlsplit(rec['local'])
+        if u.port == port:
+            return False
+        r = tailscale('serve', '--bg', f"--https={rec['port']}", f'http://127.0.0.1:{port}')
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+    if r.returncode != 0:
+        print(f'lab: tailscale serve failed: {r.stderr.strip()}', file=sys.stderr, flush=True)
+        return False
+    rec['local'] = urlunsplit(u._replace(netloc=f'{u.hostname}:{port}'))
+    f.write_text(json.dumps(rec))
+    return True
+
+
+def tailnet_off(pdir: Path) -> None:
+    """End the project's tailscale serve, when it has one."""
+    f = pdir / 'tailnet.json'
+    try:
+        port = json.loads(f.read_text())['port']
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    try:
+        tailscale('serve', f'--https={port}', 'off')
+    except (OSError, subprocess.SubprocessError):
+        pass
+    f.unlink(missing_ok=True)
 
 
 def open_lab(flag: str, source: Path, name: str = 'default', chat: bool = False, idle: float = IDLE,
@@ -286,6 +387,9 @@ def main(cmd: str, argv: list[str]) -> int:
         ap.add_argument('--chat', action='store_true', help='the Lab with its chat list')
         ap.add_argument('--idle', type=float, default=IDLE, help='stop after this many seconds unused (default 900)')
         ap.add_argument('--no-update', action='store_true', help='do not update agent-lab before starting')
+        ap.add_argument('--tailnet', action='store_true',
+                        help='F37: also serve it over HTTPS on the tailnet (tailscale serve), so a phone reaches it')
+        ap.add_argument('--json', action='store_true', help='F37: print one JSON line {url, local, tailnet} for hosts')
     a = ap.parse_args(argv)
     if cmd == 'labs':
         source = source_of(a)[1] if (a.adapter or a.page) else None
@@ -306,10 +410,28 @@ def main(cmd: str, argv: list[str]) -> int:
             print(f"lab: stopped {rec.get('lab')}")
         else:
             print('lab: none running')
+        tailnet_off(project_dir(source))
         return 0
     try:
-        print(open_lab(flag, source, a.lab, a.chat, a.idle, do_update=not a.no_update), flush=True)
+        local = open_lab(flag, source, a.lab, a.chat, a.idle, do_update=not a.no_update)
     except RuntimeError as e:
         print(f'lab: {e}', file=sys.stderr)
         return 2
+    url, tailnet = local, ''
+    if a.tailnet:
+        try:
+            url = tailnet = tailnet_on(project_dir(source), source, local)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            print(f'lab: not on the tailnet: {e}', file=sys.stderr)
+            if a.json:
+                print(json.dumps({'url': local, 'local': local, 'tailnet': '', 'error': str(e)}), flush=True)
+                return 3
+            print(local, flush=True)
+            return 3
+    if a.json:
+        print(json.dumps({'url': url, 'local': local, 'tailnet': tailnet}), flush=True)
+    else:
+        print(url, flush=True)
+        if tailnet:
+            print(f'lab: here also at {local}', file=sys.stderr, flush=True)
     return 0

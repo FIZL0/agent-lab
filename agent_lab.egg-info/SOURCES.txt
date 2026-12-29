@@ -52,6 +52,7 @@ tests/test_server_keepalive.py
 tests/test_server_latency.py
 tests/test_shots.py
 tests/test_sleep.py
+tests/test_tailnet.py
 tests/test_terminal_real_claude.py
 tests/test_toolpage_prefix.py
 tests/test_update.py

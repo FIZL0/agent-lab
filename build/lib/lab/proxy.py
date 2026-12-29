@@ -1,5 +1,8 @@
 """The lab behind a host web server: the host passes requests under a prefix on to a lab it starts on demand.
 
+The old way (F37): a host now runs `agent-lab open --adapter <project> --chat --tailnet --json` and links the URL it
+prints (README, "Launch it"). Under a prefix, a project's page that uses root addresses breaks. Kept for hosts not yet moved.
+
 The lab listens on 127.0.0.1 only, so a phone never reaches it. A host web server (a project's own run page, say)
 makes one Proxy and calls its route() first for every request; route() answers what is under the prefix:
 
