@@ -736,10 +736,33 @@ class Chat:
             got.update(said=said_back, filed=bool(ok))  # ok: kept (committed, patch saved); filed: the task too
             self.add('lab', f'Kept: {said_back}' if ok else f'Committed on {branch} and saved {out}, '
                                                              f'but filing the task failed: {said_back}')
-        else:
-            got['said'] = f'committed on {branch}, patch saved at {out}'
-            self.add('lab', f'Kept: {got["said"]}')
+        else:  # F39b: a plain repo: put the change into the project's checked-out branch
+            where, ok = apply_kept(self.root, wt, out)
+            got.update(said=f'{where}; patch saved at {out}', applied=ok)
+            self.add('lab', f'Kept: {got["said"]}' if ok else f'Committed on {branch} and saved {out}, '
+                                                              f'but applying it failed: {where}')
         return got
+
+
+def apply_kept(root: Path, wt: Path, patch: Path) -> tuple[str, bool]:
+    """F39b: apply the kept commit (the worktree's HEAD) to the project's checked-out branch: cherry-pick it; with
+    uncommitted edits there, or on a conflict, apply the patch to the working tree instead. Returns (words, ok)."""
+    head = git('rev-parse', 'HEAD', cwd=wt).strip()
+    on = git('rev-parse', '--abbrev-ref', 'HEAD', cwd=root, check=False).strip() or 'the checkout'
+    dirty = bool(git('status', '--porcelain', '-uno', cwd=root, check=False).strip())
+    why = 'it has uncommitted edits'
+    if not dirty:
+        r = subprocess.run(['git', 'cherry-pick', head], cwd=root, capture_output=True, text=True)
+        if r.returncode == 0:
+            return f'committed to your branch {on}', True
+        git('cherry-pick', '--abort', cwd=root, check=False)
+        why = 'committing it there conflicted'
+    for three in ([], ['--3way']):
+        r = subprocess.run(['git', 'apply', *three, str(patch)], cwd=root, capture_output=True, text=True)
+        if r.returncode == 0:
+            return (f'put into your files on {on} as uncommitted edits, not committed, because {why}'
+                    + (' (check the conflict marks)' if three and 'conflict' in r.stderr.lower() else '')), True
+    return f'{why}, and the patch did not apply to your files: {(r.stderr or r.stdout).strip()}', False
 
 
 # the chat's own session, resumed in a terminal; B21: before any Say there is none to continue, so start a new one
