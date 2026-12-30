@@ -35,6 +35,7 @@ if str(ROOT) not in sys.path:  # so `python3 lab/server.py` finds the lab packag
 
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 from lab import sleep as lab_sleep  # noqa: E402
+from lab import options as lab_options  # noqa: E402
 
 TOKEN = 'lab'
 WIDTHS = {'phone': 390, 'tablet': 820, 'wide': 1280}
@@ -160,7 +161,7 @@ def _html(text: str) -> str:
 
 def frame_html(name: str = 'project', token: str = TOKEN) -> str:
     buttons = ''.join(f'<button data-w="{k}">{k} {v}</button>' for k, v in WIDTHS.items())
-    buttons += lab_sleep.FRAME_BUTTONS
+    buttons += lab_sleep.FRAME_BUTTONS + lab_options.FRAME_BAR
     return (FRAME.replace('__BUTTONS__', buttons).replace('__TOKEN__', quote(token, safe=''))
             .replace('</script></body>', lab_sleep.FRAME_JS + '</script></body>')
             .replace('</style>', lab_sleep.FRAME_CSS + '</style>')
@@ -239,6 +240,14 @@ class Handler(BaseHTTPRequestHandler):
                                  [('Set-Cookie', lab_sleep.frame_cookie())])
             if path == '/lab/print':
                 return self.send(200, self.server.lab.print, cookie=set_cookie)
+        if path == '/lab/options' and self.command in ('GET', 'HEAD', 'POST'):  # F45: the options bar
+            adapter = self.server.lab.adapter
+            if self.command == 'POST':
+                try:
+                    adapter.pick(json.loads(body or b'{}'))
+                except (ValueError, AttributeError):
+                    return self.send(400, 'options: a JSON object of name: value')
+            return self.send(200, json.dumps(lab_options.state(adapter)), 'application/json', set_cookie)
         method = 'GET' if self.command == 'HEAD' else self.command
         sleep = self.server.lab.sleep
         got = lab_sleep.route(sleep, method, path, body)
@@ -247,10 +256,11 @@ class Handler(BaseHTTPRequestHandler):
         if 'text/event-stream' in (self.headers.get('Accept') or ''):
             sleep.wait_awake(self.server.stopped)  # a live stream while the phone is locked: answered at the wake
         try:
-            got = self.server.lab.adapter.answer(Request(method, path, query, body))
+            got = self.server.lab.adapter.answer(Request(method, path, query, body, self.server.lab.adapter.picked))
             if got is not None and getattr(got, 'type', '').startswith('text/event-stream') and sleep.cuts():
                 sleep.wait_awake(self.server.stopped)
-                got = self.server.lab.adapter.answer(Request(method, path, query, body))  # the state at the wake
+                got = self.server.lab.adapter.answer(
+                    Request(method, path, query, body, self.server.lab.adapter.picked))  # the state at the wake
         except Exception as e:  # an adapter bug: say it, keep serving
             return self.send(500, f'the adapter failed: {type(e).__name__}: {e}')
         if got is not None:
@@ -345,7 +355,11 @@ class Handler(BaseHTTPRequestHandler):
         return urlsplit(self.headers.get('Referer') or '').netloc != (self.headers.get('Host') or '')
 
     def _framed(self, body, kind: str):
-        """The page as served: an HTML page opened from the /lab frame gets the sleep's script first."""
+        """The page as served: an HTML page opened from the /lab frame gets the sleep's script first, and (F45) an
+        adapter with options gives its HTML pages window.LAB_OPTIONS, the picked values."""
+        if kind.startswith('text/html') and self.server.lab.adapter.options:
+            body = lab_options.inject(body.encode('utf-8') if isinstance(body, str) else body,
+                                      self.server.lab.adapter.picked)
         if kind.startswith('text/html') and lab_sleep.framed(self.headers):
             return lab_sleep.inject(body.encode('utf-8') if isinstance(body, str) else body)
         return body

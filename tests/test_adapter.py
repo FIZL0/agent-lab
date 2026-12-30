@@ -33,6 +33,10 @@ check(got.json()['items'] == ['one', 'two', 'three'], 'the answer is the example
 check(hello.answer(Request('get', '/hello')) is not None, 'the method is matched in any case')
 check(hello.answer(Request('POST', '/hello')) is None, 'POST /hello has no answer')
 check(hello.answer(Request('GET', '/nope')) is None, 'an unknown request has no answer')
+check([o.name for o in hello.options] == ['language'] and hello.picked == {'language': 'en'},
+      'hello declares one option, language, picked en by default')
+check(hello.answer(Request('GET', '/hello', options={'language': 'fr'})).json()['greeting'] == 'Bonjour du labo',
+      'its answer follows the picked language')
 
 # load(): a direct file path, inline data, function answers, and refusals
 with tempfile.TemporaryDirectory() as tmp:
