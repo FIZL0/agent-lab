@@ -41,6 +41,7 @@ TOKEN = 'lab'
 WIDTHS = {'phone': 390, 'tablet': 820, 'wide': 1280}
 LOOK = 0.3  # s between looks at the watched files
 COOKIE = 'lab_t'
+BASE_COOKIE = 'lab_base'  # F47: '1' while Hide changes is on: page files come from the base checkout
 MAX_BODY = 10 * 1024 * 1024
 # F35: the requests the Lab's pages send by themselves on a timer; they do not keep an idle Lab running
 POLLS = ('/lab/print', '/lab/editing', '/chat/lines', '/chat/status', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
@@ -137,6 +138,22 @@ const X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u
 })()</script>"""
 
 
+def base_dir(page_dir) -> Path:
+    """F47: page_dir as it is in the project's own checkout, before a chat's changes: a page_dir in a lab worktree (a
+    linked git worktree) maps to the same place in the checkout that owns it; anything else is itself."""
+    page = Path(page_dir).resolve()
+    try:
+        def g(*a):
+            return subprocess.run(['git', *a], cwd=page, capture_output=True, text=True, check=True).stdout.strip()
+        top = Path(g('rev-parse', '--show-toplevel')).resolve()
+        common = Path(g('rev-parse', '--path-format=absolute', '--git-common-dir')).resolve()
+    except (OSError, subprocess.CalledProcessError):
+        return page
+    if common.name != '.git' or common.parent == top:
+        return page
+    return common.parent / page.relative_to(top)
+
+
 def base_html(body: bytes, served: str) -> bytes:
     """B15: an HTML page of the lab, or the page in its frame, made to work under a prefix the lab cannot see (a run
     page's <run page>/toolpage/<PORT>/ forwards to the lab as /): a script first in it finds the prefix (location's path
@@ -209,9 +226,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _cookie_token(self) -> str | None:
+        return self._cookie(COOKIE)
+
+    def _cookie(self, name: str) -> str | None:
         for part in (self.headers.get('Cookie') or '').split(';'):
             k, _, v = part.strip().partition('=')
-            if k == COOKIE:
+            if k == name:
                 return v
         return None
 
@@ -380,6 +400,8 @@ class Handler(BaseHTTPRequestHandler):
     def _page_file(self, path: str) -> Path | None:
         """The page file at this URL path (/ is index.html), or None; never one outside page_dir."""
         base = Path(self.server.lab.adapter.page_dir).resolve()
+        if self._cookie(BASE_COOKIE) == '1':  # F47: Hide changes
+            base = base_dir(base)
         rel = path.lstrip('/')
         try:
             file = (base / rel).resolve()
