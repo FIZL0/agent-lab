@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: lab chat panel opens every chat in the chat view; the terminal shows only via the Terminal button (B25)
 ## 0.3.0
 
 - Added: Lab options bar: an adapter declares options, shown as switches at the top of the lab (F45)
