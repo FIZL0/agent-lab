@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         def get(path, data=None):
             req = urllib.request.Request(base + path, data=data, method='POST' if data is not None else 'GET',
-                                         headers={'Sec-Fetch-Dest': 'iframe'})
+                                         headers={'Sec-Fetch-Dest': 'iframe', 'Cookie': 'lab_frame=1'})
             with urllib.request.urlopen(req, timeout=10) as r:
                 return r.read().decode('utf-8')
         st = json.loads(get('/lab/options'))
@@ -55,6 +55,21 @@ with tempfile.TemporaryDirectory() as tmp:
         frame = get('/lab')
         check('id="opts"' in frame and "/lab/options" in frame and 'localStorage' in frame,
               'the frame carries the options bar, kept in the browser across restarts')
+    finally:
+        srv.stop()
+
+    class Wrap(Adapter):  # like the chat's adapter: holds the project's as `inner`
+        def __init__(self, inner):
+            self.inner, self.page_dir = inner, inner.page_dir
+
+        def answer(self, request):
+            return self.inner.answer(request)
+    srv = server.serve(Wrap(ad), port=0)
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{srv.server_address[1]}/lab/options', timeout=10) as r:
+            check(len(json.loads(r.read())['options']) == 2, 'a wrapping adapter (the chat) shows the inner options')
+        with urllib.request.urlopen(f'http://127.0.0.1:{srv.server_address[1]}/form', timeout=10) as r:
+            check(json.loads(r.read()) == {'form': 'web'}, 'and its answers get the inner pick')
     finally:
         srv.stop()
 

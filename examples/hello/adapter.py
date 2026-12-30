@@ -9,7 +9,7 @@ GREETINGS = {'en': 'Hello from the lab', 'fr': 'Bonjour du labo', 'de': 'Hallo a
 
 
 def hello(adapter, request):
-    data = adapter.example()
+    data = adapter.example(request.options)
     data['greeting'] = GREETINGS[request.options.get('language', 'en')]
     return data
 

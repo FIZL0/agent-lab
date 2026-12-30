@@ -135,7 +135,7 @@ class Adapter:
         """The fake answer to a page request, or None when the adapter has none. The picked options are in
         request.options (F45)."""
         if not request.options and self.options:
-            request.options = self.picked
+            request = Request(request.method, request.path, request.query, request.body, self.picked)
         got = self._answers.get((request.method.upper(), request.path))
         if got is None:
             return None

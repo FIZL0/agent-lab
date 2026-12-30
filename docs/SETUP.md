@@ -15,5 +15,6 @@ ADAPTER = Adapter(..., options=[Option('form', ['full', 'lite', 'web']), Option(
 
 The first choice (or off) is the default unless `default=` is given. The picked values reach the adapter as
 `request.options` in an answer function, `adapter.picked`, and `example` given as a function `example(options)`;
-the page gets them as `window.LAB_OPTIONS` (and `GET /lab/options`). A change reloads the page; the pick is kept per
-lab across reloads and restarts (in the browser). See examples/hello (its `language` option).
+the page gets them as `window.LAB_OPTIONS` when opened in the lab's frame, and always from `GET /lab/options`. The
+chat page (`--chat`) shows the same bar. A change reloads the page; the pick is kept per lab across reloads and
+restarts (in the browser). See examples/hello (its `language` option).

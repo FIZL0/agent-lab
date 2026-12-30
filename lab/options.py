@@ -7,6 +7,14 @@ from __future__ import annotations
 import json
 
 
+def owner(adapter):
+    """The adapter whose options these are: a wrapping adapter (the chat's, which holds the project's as `inner`)
+    passes them through to the one it wraps."""
+    while not getattr(adapter, 'options', None) and getattr(adapter, 'inner', None) is not None:
+        adapter = adapter.inner
+    return adapter
+
+
 def state(adapter) -> dict:
     """What GET /lab/options answers: the options as declared and the values picked."""
     return {'options': [o.as_json() for o in getattr(adapter, 'options', None) or []], 'picked': adapter.picked}
