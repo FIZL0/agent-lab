@@ -16,7 +16,7 @@ opens that variation's page, with the person's screen (width, height, scroll), n
   State the page keeps only in its script (a sheet opened by a click) is not in the address: `--replay` clicks the
   person's clicks again after the load, or `--tap` opens it.
 - `shot`: a PNG exactly as wide as the person's frame. `--tap SEL` (again for more) taps elements first, `--wait S`
-  waits after them. Taps are mouse clicks, as in the person's lab frame (a desktop page, not a phone's touch).
+  waits after them. `--swipe X1,Y1,X2,Y2[,MS]` drags across the screen (px; in 200 ms, or MS), after the taps. Taps are mouse clicks, as in the person's lab frame (a desktop page, not a phone's touch).
 - `record`: taps SEL and keeps every frame the browser paints for `--seconds` (a screencast), plus the page's own
   frame times, so a stutter shows as a long frame: it prints the frames' files, the longest frames (the page's main
   thread busy) and the frames just before and after the longest one to look at.
@@ -322,6 +322,25 @@ class Browser:
             self.call('Input.dispatchMouseEvent', type=kind, x=box['x'], y=box['y'], **extra)
         return box
 
+    def swipe(self, x1: float, y1: float, x2: float, y2: float, ms: float = 200, finger: bool = False) -> None:
+        """Drag from one point of the screen to another in about `ms` ms: with the mouse held, or a real touch."""
+        steps = max(2, round(ms / 16))
+        if finger:
+            self.call('Input.dispatchTouchEvent', type='touchStart', touchPoints=[{'x': x1, 'y': y1}])
+            for i in range(1, steps + 1):
+                self.pump(0.016)
+                self.call('Input.dispatchTouchEvent', type='touchMove', touchPoints=[
+                    {'x': x1 + (x2 - x1) * i / steps, 'y': y1 + (y2 - y1) * i / steps}])
+            self.call('Input.dispatchTouchEvent', type='touchEnd', touchPoints=[])
+            return
+        self.call('Input.dispatchMouseEvent', type='mouseMoved', x=x1, y=y1)
+        self.call('Input.dispatchMouseEvent', type='mousePressed', x=x1, y=y1, button='left', buttons=1, clickCount=1)
+        for i in range(1, steps + 1):
+            self.pump(0.016)
+            self.call('Input.dispatchMouseEvent', type='mouseMoved', x=x1 + (x2 - x1) * i / steps,
+                      y=y1 + (y2 - y1) * i / steps, button='left', buttons=1)
+        self.call('Input.dispatchMouseEvent', type='mouseReleased', x=x2, y=y2, button='left', clickCount=1)
+
     def shot(self) -> bytes:
         return base64.b64decode(self.call('Page.captureScreenshot', format='png')['data'])
 
@@ -378,7 +397,7 @@ FRAMES_JS = ('(function(){window.__labFrames=[];const f=t=>{__labFrames.push(t);
 
 
 def open_screen(b: Browser, base: str, token: str, s: dict, replay: bool = False, taps=(), wait: float = 0.0,
-                prefix: str = '') -> None:
+                prefix: str = '', swipes=(), finger: bool = False) -> None:
     """Open the person's screen in this browser: same width, height, colour scheme, page address and scroll (under
     `prefix`: a variation's own page instead of the frame's)."""
     b.open(s['width'], s['height'], s.get('dark', False))
@@ -393,6 +412,10 @@ def open_screen(b: Browser, base: str, token: str, s: dict, replay: bool = False
     for sel in taps:
         b.tap(sel)
         b.pump(0.2)
+    for ends in swipes:
+        b.pump(0.6)  # a page in the page's own frame may still be loading
+        b.swipe(*ends, finger=finger)
+        b.pump(0.4)
     if wait:
         b.pump(wait)
 
@@ -404,7 +427,8 @@ def out_place(out: str | None, kind: str) -> Path:
 
 
 def shot(url: str, out: str | None = None, token: str | None = None, screen: dict | None = None,
-         replay: bool = False, taps=(), wait: float = 0.0, exe: str | None = None) -> dict:
+         replay: bool = False, taps=(), wait: float = 0.0, exe: str | None = None, swipes=(),
+         finger: bool = False) -> dict:
     """A screenshot of the person's screen: {'file', 'width', 'height', 'screen'}."""
     base, token = lab_base(url, token)
     s = screen or get_screen(base, token)
@@ -413,7 +437,7 @@ def shot(url: str, out: str | None = None, token: str | None = None, screen: dic
         file = file.with_suffix('.png')
     file.parent.mkdir(parents=True, exist_ok=True)
     with Browser(exe, s.get('dark', False)) as b:
-        open_screen(b, base, token, s, replay, taps, wait, page_prefix(url))
+        open_screen(b, base, token, s, replay, taps, wait, page_prefix(url), swipes, finger)
         data = b.shot()
     file.write_bytes(data)
     w, h = png_size(data) or (0, 0)
@@ -490,12 +514,21 @@ def main(argv: list[str]) -> int:
     ap.add_argument('what', choices=['screen', 'shot', 'record'])
     ap.add_argument('--token', help="the lab's token (default: the URL's ?t=, else lab)")
     ap.add_argument('--tap', action='append', default=[], help='an element to tap (a CSS selector); again for more')
+    ap.add_argument('--swipe', action='append', default=[], metavar='X1,Y1,X2,Y2[,MS]',
+                    help='drag from one point to another in MS ms (200), after the taps (shot); again for more')
+    ap.add_argument('--finger', action='store_true', help='swipe with a real touch, not the mouse')
     ap.add_argument('--replay', action='store_true', help="click the person's clicks again after the load")
     ap.add_argument('--wait', type=float, default=0.0, help='seconds to wait after the taps (shot)')
     ap.add_argument('--seconds', type=float, default=1.5, help='how long to record after the tap (record)')
     ap.add_argument('--out', help='the PNG (shot) or folder (record) to write; a temporary one by default')
     a = ap.parse_args(argv)
     base, token = lab_base(a.url, a.token)
+    try:
+        swipes = [tuple(float(n) for n in w.split(',')) for w in a.swipe]
+    except ValueError:
+        swipes = [()]
+    if any(len(w) not in (4, 5) for w in swipes):
+        ap.error('--swipe takes X1,Y1,X2,Y2 and, if you like, how many ms it lasts')
     try:
         s = get_screen(base, token)
     except urllib.error.HTTPError as e:
@@ -509,7 +542,7 @@ def main(argv: list[str]) -> int:
         return 0
     try:
         if a.what == 'shot':
-            got = shot(a.url, a.out, token, s, a.replay, a.tap, a.wait)  # a.url: a variation's page keeps its prefix
+            got = shot(a.url, a.out, token, s, a.replay, a.tap, a.wait, swipes=swipes, finger=a.finger)  # a.url: a variation's page keeps its prefix
             print(f"{got['file']} ({got['width']}x{got['height']}, {s['path']})")
         else:
             if not a.tap:
