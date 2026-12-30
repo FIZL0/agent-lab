@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: Lab options bar: an adapter declares options, shown as switches at the top of the lab (F45)
 - Fixed: the Lab's tailnet link no longer gives 502 after the Lab restarts itself on a new port (B23)
 ## 0.2.0
 
