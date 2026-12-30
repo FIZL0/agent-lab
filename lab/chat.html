@@ -127,7 +127,7 @@ body.chatting>div#lab{margin-right:var(--chatw)}
 #changeview{flex:1;min-height:0;overflow:auto;padding:var(--s3)}#changeview[hidden],#lines[hidden],#noturns[hidden]{display:none}
 #noturns{margin:0;color:var(--muted);font-size:var(--fs-m)}
 #hidechanges{font:500 var(--fs-m) var(--sans);height:32px;padding:0 var(--s3);margin-bottom:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);background:var(--surface);color:var(--fg);cursor:pointer}
-#hidechanges[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}#hidechanges:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#chat #hidechanges[aria-pressed="true"],#chat #hidechanges[aria-pressed="true"]:hover{background:var(--accent);border-color:var(--accent);color:var(--bg)}#hidechanges:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #turns .turn{border:1px solid var(--line2);border-radius:var(--r-m);padding:var(--s2) var(--s3);margin-bottom:var(--s2)}#turns .turn.at{border-color:var(--accent)}
 #turns .asked{margin:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #turns time,#turns small{color:var(--muted);font-size:var(--fs-s)}#turns .file{margin-top:var(--s2);font-size:var(--fs-m);overflow-wrap:anywhere}
