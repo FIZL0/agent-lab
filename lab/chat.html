@@ -5,6 +5,7 @@
 <div id="ctabs" role="tablist"><button type="button" role="tab" id="tabchat" aria-selected="true">Chat</button><button type="button" role="tab" id="tabchanges" aria-selected="false">Changes</button></div>
 <div id="lines"></div>
 <div id="changeview" role="tabpanel" aria-label="Changes" hidden>
+<button type="button" id="hidechanges" aria-pressed="false" title="Show the page as it was before this chat's changes">Hide changes</button>
 <p id="noturns">No changes yet. Each message that changes the page is listed here with what it changed.</p><div id="turns"></div></div>
 <section id="changes" class="min" aria-label="Changes" hidden><div class="pbar"><button type="button" id="changemin" class="ptitle" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg><b>Changes</b><span id="changecount"></span></button><button type="button" id="keepall" title="Keep it: save every change">Keep all</button><button type="button" id="removeall">Remove all</button></div><ul id="items"></ul></section>
 <form id="say"><div id="chips" hidden></div><p id="saynote" role="status" hidden></p><textarea id="text" rows="1" placeholder="Ask for a change" aria-label="Message"></textarea><div class="row">
@@ -124,6 +125,8 @@ body.chatting>div#lab{margin-right:var(--chatw)}
 #chat #ctabs button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
 #changeview{flex:1;min-height:0;overflow:auto;padding:var(--s3)}#changeview[hidden],#lines[hidden],#noturns[hidden]{display:none}
 #noturns{margin:0;color:var(--muted);font-size:var(--fs-m)}
+#hidechanges{font:500 var(--fs-m) var(--sans);height:32px;padding:0 var(--s3);margin-bottom:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);background:var(--surface);color:var(--fg);cursor:pointer}
+#hidechanges[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}#hidechanges:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #turns .turn{border:1px solid var(--line2);border-radius:var(--r-m);padding:var(--s2) var(--s3);margin-bottom:var(--s2)}#turns .turn.at{border-color:var(--accent)}
 #turns .asked{margin:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #turns time,#turns small{color:var(--muted);font-size:var(--fs-s)}#turns .file{margin-top:var(--s2);font-size:var(--fs-m);overflow-wrap:anywhere}
@@ -499,8 +502,16 @@ function showTab(on,id){document.getElementById('changeview').hidden=!on;documen
  const at=on&&turnsEl.querySelector('.at');if(at)at.scrollIntoView({block:'nearest'});
  if(!on)document.getElementById('lines').scrollTop=1e9;}
 tabChat.onclick=()=>showTab(false);tabChanges.onclick=()=>showTab(true);
+/* F47: Hide changes: the frame shows the page from the base checkout (the lab_base cookie), as before the chat's
+   changes; off again shows the lab worktree's page. A new change turns it off, so the person sees what landed */
+const hideB=document.getElementById('hidechanges');let turnCount=-1;
+function hideChanges(on){if(hideB.getAttribute('aria-pressed')===String(on))return;hideB.setAttribute('aria-pressed',String(on));
+ document.cookie='lab_base='+(on?'1':'0')+'; path=/; SameSite=Strict';
+ const f=document.getElementById('f');try{f.contentWindow.location.reload();}catch(e){f.src=f.src;}}
+document.cookie='lab_base=0; path=/; SameSite=Strict';
+hideB.onclick=()=>hideChanges(hideB.getAttribute('aria-pressed')!=='true');
 async function turns(){let l;try{l=await (await post('chat/turns',{})).json();}catch(e){return;}
- if(!Array.isArray(l))l=[];tabChanges.textContent=l.length?'Changes ('+l.length+')':'Changes';
+ if(!Array.isArray(l))l=[];if(turnCount>=0&&l.length>turnCount)hideChanges(false);turnCount=l.length;tabChanges.textContent=l.length?'Changes ('+l.length+')':'Changes';
  document.getElementById('noturns').hidden=!!l.length;
  turnsEl.replaceChildren(...l.slice().reverse().map(t=>{const a=document.createElement('article'),p=document.createElement('p'),w=document.createElement('time');
   a.className='turn';a.dataset.id=t.id;p.className='asked';p.textContent=t.asked;p.title=t.asked;

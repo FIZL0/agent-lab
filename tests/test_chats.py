@@ -128,6 +128,19 @@ try:
         check(until(lambda: one.lines and one.lines[-1]['who'] == 'agent'), "the first chat's agent answers")
         check(one.worktree is not None and one.branch.startswith('lab/'), 'the first chat works in a lab worktree')
         check(until(lambda: 'make it red' in call(f'{base}/{q}')[1]), "the lab serves the first chat's worktree")
+        # F47: Hide changes: the toggle is in the Changes tab, and its cookie switches the frame's page to the base
+        check('id="hidechanges"' in page and 'aria-pressed="false"' in page.split('id="hidechanges"')[1][:200],
+              'the Changes tab has a Hide changes toggle, not pressed')
+        check(server.base_dir(one.worktree / 'page') == (proj / 'page').resolve(),
+              "base_dir maps the lab worktree's page to the project checkout's")
+        hid = urllib.request.Request(f'{base}/{q}', headers={'Cookie': 'lab_base=1'})
+        with urllib.request.urlopen(hid, timeout=30) as r:
+            hidden = r.read().decode('utf-8')
+        check('make it red' not in hidden and '<html' in hidden.lower(),
+              'with Hide changes on, the frame gets the page from the base checkout')
+        shown = urllib.request.Request(f'{base}/{q}', headers={'Cookie': 'lab_base=0'})
+        with urllib.request.urlopen(shown, timeout=30) as r:
+            check('make it red' in r.read().decode('utf-8'), 'with it off, the frame gets the lab worktree\'s page again')
 
         got = json.loads(call(f'{base}/lab/chats/new{q}', {})[1])
         second = got['id']
