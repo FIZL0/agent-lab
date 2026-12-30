@@ -16,6 +16,7 @@ lab/chats.py
 lab/inspect_pick.js
 lab/inspect_pick.py
 lab/labs.py
+lab/options.py
 lab/proxy.py
 lab/server.py
 lab/sleep.js
@@ -37,8 +38,10 @@ tests/test_chat.py
 tests/test_chat_empty_bar.py
 tests/test_chat_keep.py
 tests/test_chat_keep_plain.py
+tests/test_chat_opens_plain.py
 tests/test_chat_status.py
 tests/test_chats.py
+tests/test_chats_switch_flash.py
 tests/test_chats_variations.py
 tests/test_cli.py
 tests/test_code_restart.py
@@ -47,6 +50,7 @@ tests/test_dictation.py
 tests/test_inspect.py
 tests/test_install.py
 tests/test_labs.py
+tests/test_options.py
 tests/test_page_real_agent.py
 tests/test_proxy.py
 tests/test_server.py

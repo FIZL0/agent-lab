@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agent-lab
-Version: 0.2.0
+Version: 0.3.0
 Summary: The lab: open a project's web page on fake example data, with a chat whose agent changes it live
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown

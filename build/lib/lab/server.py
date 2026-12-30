@@ -35,14 +35,16 @@ if str(ROOT) not in sys.path:  # so `python3 lab/server.py` finds the lab packag
 
 from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 from lab import sleep as lab_sleep  # noqa: E402
+from lab import options as lab_options  # noqa: E402
 
 TOKEN = 'lab'
 WIDTHS = {'phone': 390, 'tablet': 820, 'wide': 1280}
 LOOK = 0.3  # s between looks at the watched files
 COOKIE = 'lab_t'
+BASE_COOKIE = 'lab_base'  # F47: '1' while Hide changes is on: page files come from the base checkout
 MAX_BODY = 10 * 1024 * 1024
 # F35: the requests the Lab's pages send by themselves on a timer; they do not keep an idle Lab running
-POLLS = ('/lab/print', '/chat/lines', '/chat/status', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
+POLLS = ('/lab/print', '/lab/editing', '/chat/lines', '/chat/status', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
 # The chats' terminals (lab/chat.py's Terminals): each ttyd listens on 127.0.0.1 only, so the lab passes it on under
 # this path and it opens from any device the lab opens on. A key is random, so no other page can guess a terminal.
 TTY_PATH = '/lab/chat/tty/'
@@ -102,16 +104,25 @@ nav button{font:inherit;padding:4px 10px;color:inherit;background:none;border:1p
 nav button.on{border-color:var(--accent);color:var(--accent)}
 main{flex:1;display:flex;justify-content:center;overflow:auto}
 iframe{border:0;background:#fff;height:100%;max-width:100%}
-</style></head><body><nav>lab: __NAME__ __BUTTONS__<span id="said"></span></nav>
+</style></head><body><nav>lab: __NAME__ __BUTTONS__<button id="live" title="reload the page when it changes">live</button><button id="now" hidden>reload now</button><span id="said"></span></nav>
 <main><iframe id="f" data-src="/?t=__TOKEN__"></iframe></main><script>
 const W=__WIDTHS__,f=document.getElementById('f');f.src=(window.labUrl||(u=>u))(f.dataset.src);
 function width(k){f.style.width=W[k]+'px';localStorage.labWidth=k;
- document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.w===k));}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>width(b.dataset.w));
+ document.querySelectorAll('nav button[data-w]').forEach(b=>b.classList.toggle('on',b.dataset.w===k));}
+document.querySelectorAll('nav button[data-w]').forEach(b=>b.onclick=()=>width(b.dataset.w));
 width(W[localStorage.labWidth]?localStorage.labWidth:'phone');
-let seen='';
+const live=document.getElementById('live'),now=document.getElementById('now'),said=document.getElementById('said');
+let on=localStorage.labLive!=='off',waiting=false,seen='';
+function showLive(){live.textContent=on?'live':'live off';live.classList.toggle('on',on);now.hidden=on||!waiting;}
+function reload(){f.contentWindow.location.reload();waiting=false;
+ said.textContent='reloaded '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});showLive();}
+live.onclick=()=>{on=!on;localStorage.labLive=on?'on':'off';if(on&&waiting)reload();showLive();};
+now.onclick=reload;showLive();
 async function look(){try{const p=await (await fetch('/lab/print')).text();
- if(seen&&p!==seen){f.contentWindow.location.reload();document.getElementById('said').textContent='reloaded '+new Date().toLocaleTimeString();}
+ const ed=await (await fetch('/lab/editing')).text();
+ if(seen&&p!==seen){if(on)reload();else{waiting=true;said.textContent='changes waiting';showLive();}}
+ else if(ed==='1')said.textContent='agent editing\u2026';
+ else if(said.textContent==='agent editing\u2026')said.textContent=waiting?'changes waiting':'';
  seen=p;}catch(e){}setTimeout(look,500);}
 look();
 </script></body></html>"""
@@ -125,6 +136,22 @@ const F=window.fetch;window.fetch=function(u,o){return F.call(this,u instanceof 
 const E=window.EventSource;if(E)window.EventSource=class extends E{constructor(u,o){super(fix(u),o)}};
 const X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u,...r){return X.call(this,m,fix(u),...r)};
 })()</script>"""
+
+
+def base_dir(page_dir) -> Path:
+    """F47: page_dir as it is in the project's own checkout, before a chat's changes: a page_dir in a lab worktree (a
+    linked git worktree) maps to the same place in the checkout that owns it; anything else is itself."""
+    page = Path(page_dir).resolve()
+    try:
+        def g(*a):
+            return subprocess.run(['git', *a], cwd=page, capture_output=True, text=True, check=True).stdout.strip()
+        top = Path(g('rev-parse', '--show-toplevel')).resolve()
+        common = Path(g('rev-parse', '--path-format=absolute', '--git-common-dir')).resolve()
+    except (OSError, subprocess.CalledProcessError):
+        return page
+    if common.name != '.git' or common.parent == top:
+        return page
+    return common.parent / page.relative_to(top)
 
 
 def base_html(body: bytes, served: str) -> bytes:
@@ -160,7 +187,7 @@ def _html(text: str) -> str:
 
 def frame_html(name: str = 'project', token: str = TOKEN) -> str:
     buttons = ''.join(f'<button data-w="{k}">{k} {v}</button>' for k, v in WIDTHS.items())
-    buttons += lab_sleep.FRAME_BUTTONS
+    buttons += lab_sleep.FRAME_BUTTONS + lab_options.FRAME_BAR
     return (FRAME.replace('__BUTTONS__', buttons).replace('__TOKEN__', quote(token, safe=''))
             .replace('</script></body>', lab_sleep.FRAME_JS + '</script></body>')
             .replace('</style>', lab_sleep.FRAME_CSS + '</style>')
@@ -199,9 +226,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _cookie_token(self) -> str | None:
+        return self._cookie(COOKIE)
+
+    def _cookie(self, name: str) -> str | None:
         for part in (self.headers.get('Cookie') or '').split(';'):
             k, _, v = part.strip().partition('=')
-            if k == COOKIE:
+            if k == name:
                 return v
         return None
 
@@ -239,6 +269,17 @@ class Handler(BaseHTTPRequestHandler):
                                  [('Set-Cookie', lab_sleep.frame_cookie())])
             if path == '/lab/print':
                 return self.send(200, self.server.lab.print, cookie=set_cookie)
+            if path == '/lab/editing':  # F46: '1' while the shown chat's agent is mid-edit and the reload is held
+                hold = getattr(self.server.lab.adapter, 'hold', None)
+                return self.send(200, '1' if hold is not None and hold() else '0', cookie=set_cookie)
+        if path == '/lab/options' and self.command in ('GET', 'HEAD', 'POST'):  # F45: the options bar
+            adapter = lab_options.owner(self.server.lab.adapter)
+            if self.command == 'POST':
+                try:
+                    adapter.pick(json.loads(body or b'{}'))
+                except (ValueError, AttributeError):
+                    return self.send(400, 'options: a JSON object of name: value')
+            return self.send(200, json.dumps(lab_options.state(adapter)), 'application/json', set_cookie)
         method = 'GET' if self.command == 'HEAD' else self.command
         sleep = self.server.lab.sleep
         got = lab_sleep.route(sleep, method, path, body)
@@ -247,10 +288,12 @@ class Handler(BaseHTTPRequestHandler):
         if 'text/event-stream' in (self.headers.get('Accept') or ''):
             sleep.wait_awake(self.server.stopped)  # a live stream while the phone is locked: answered at the wake
         try:
-            got = self.server.lab.adapter.answer(Request(method, path, query, body))
+            picked = lab_options.owner(self.server.lab.adapter).picked
+            got = self.server.lab.adapter.answer(Request(method, path, query, body, picked))
             if got is not None and getattr(got, 'type', '').startswith('text/event-stream') and sleep.cuts():
                 sleep.wait_awake(self.server.stopped)
-                got = self.server.lab.adapter.answer(Request(method, path, query, body))  # the state at the wake
+                got = self.server.lab.adapter.answer(
+                    Request(method, path, query, body, picked))  # the state at the wake
         except Exception as e:  # an adapter bug: say it, keep serving
             return self.send(500, f'the adapter failed: {type(e).__name__}: {e}')
         if got is not None:
@@ -345,7 +388,11 @@ class Handler(BaseHTTPRequestHandler):
         return urlsplit(self.headers.get('Referer') or '').netloc != (self.headers.get('Host') or '')
 
     def _framed(self, body, kind: str):
-        """The page as served: an HTML page opened from the /lab frame gets the sleep's script first."""
+        """The page as served: an HTML page opened from the /lab frame gets the sleep's script first, and (F45) an
+        adapter with options gives its HTML pages window.LAB_OPTIONS, the picked values."""
+        owner = lab_options.owner(self.server.lab.adapter)
+        if kind.startswith('text/html') and owner.options and lab_sleep.framed(self.headers):
+            body = lab_options.inject(body.encode('utf-8') if isinstance(body, str) else body, owner.picked)
         if kind.startswith('text/html') and lab_sleep.framed(self.headers):
             return lab_sleep.inject(body.encode('utf-8') if isinstance(body, str) else body)
         return body
@@ -353,6 +400,8 @@ class Handler(BaseHTTPRequestHandler):
     def _page_file(self, path: str) -> Path | None:
         """The page file at this URL path (/ is index.html), or None; never one outside page_dir."""
         base = Path(self.server.lab.adapter.page_dir).resolve()
+        if self._cookie(BASE_COOKIE) == '1':  # F47: Hide changes
+            base = base_dir(base)
         rel = path.lstrip('/')
         try:
             file = (base / rel).resolve()

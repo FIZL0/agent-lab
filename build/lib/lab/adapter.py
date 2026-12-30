@@ -26,6 +26,7 @@ class Request:
     path: str
     query: dict = field(default_factory=dict)
     body: bytes = b''
+    options: dict = field(default_factory=dict)  # F45: the options picked in the lab's options bar
 
     def json(self):
         """The body read as JSON (None when empty)."""
@@ -51,6 +52,27 @@ class Answer:
         return json.loads(self.body)
 
 
+@dataclass
+class Option:
+    """F45: an option the lab shows as a switch in its options bar, so one lab shows a project in its different forms.
+    `choices` lists the values to pick from; with none it is an on/off switch (False/True). `default` is the first
+    choice (off) when not given."""
+    name: str
+    choices: list | None = None
+    default: object = None
+    label: str | None = None
+
+    def values(self) -> list:
+        return list(self.choices) if self.choices else [False, True]
+
+    def first(self):
+        return self.default if self.default is not None else self.values()[0]
+
+    def as_json(self) -> dict:
+        return {'name': self.name, 'label': self.label or self.name, 'choices': self.values(),
+                'onoff': not self.choices, 'default': self.first()}
+
+
 class Adapter:
     """A project's adapter. Subclass it, or give `page_dir`, `example` and `answers` to the constructor.
 
@@ -63,8 +85,12 @@ class Adapter:
     page_dir: Path
     _example = None
     _answers: dict = {}
+    options: list = []  # F45: Option list shown in the lab's options bar
+    _picked: dict | None = None
 
-    def __init__(self, page_dir=None, example=None, answers=None, name: str | None = None):
+    def __init__(self, page_dir=None, example=None, answers=None, name: str | None = None, options=None):
+        if options is not None:
+            self.options = list(options)
         if page_dir is not None:
             self.page_dir = Path(page_dir)
         self._example = example
@@ -78,15 +104,38 @@ class Adapter:
         """The files whose change reloads the page: every file under page_dir, sorted."""
         return sorted(p for p in Path(self.page_dir).rglob('*') if p.is_file())
 
-    def example(self):
-        """The example data the page is shown on: a fresh copy each call, so a change stays local."""
+    @property
+    def picked(self) -> dict:
+        """F45: the value picked for each option (its default until pick() changes it)."""
+        got = {o.name: o.first() for o in self.options}
+        got.update(self._picked or {})
+        return got
+
+    def pick(self, values: dict) -> dict:
+        """F45: pick option values; an unknown name or a value not among its choices is left out. Returns picked."""
+        known = {o.name: o for o in self.options}
+        now = dict(self._picked or {})
+        for k, v in (values or {}).items():
+            if k in known and v in known[k].values():
+                now[k] = v
+        self._picked = now
+        return self.picked
+
+    def example(self, options: dict | None = None):
+        """The example data the page is shown on: a fresh copy each call, so a change stays local. `example` given as
+        a function gets the picked options (F45)."""
         data = self._example
+        if callable(data):
+            data = data(self.picked if options is None else options)
         if isinstance(data, Path):
             return json.loads(Path(data).read_text(encoding='utf-8'))
         return json.loads(json.dumps(data)) if data is not None else None
 
     def answer(self, request: Request) -> Answer | None:
-        """The fake answer to a page request, or None when the adapter has none."""
+        """The fake answer to a page request, or None when the adapter has none. The picked options are in
+        request.options (F45)."""
+        if not request.options and self.options:
+            request = Request(request.method, request.path, request.query, request.body, self.picked)
         got = self._answers.get((request.method.upper(), request.path))
         if got is None:
             return None

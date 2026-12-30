@@ -5,6 +5,7 @@
 <div id="ctabs" role="tablist"><button type="button" role="tab" id="tabchat" aria-selected="true">Chat</button><button type="button" role="tab" id="tabchanges" aria-selected="false">Changes</button></div>
 <div id="lines"></div>
 <div id="changeview" role="tabpanel" aria-label="Changes" hidden>
+<button type="button" id="hidechanges" aria-pressed="false" title="Show the page as it was before this chat's changes">Hide changes</button>
 <p id="noturns">No changes yet. Each message that changes the page is listed here with what it changed.</p><div id="turns"></div></div>
 <section id="changes" class="min" aria-label="Changes" hidden><div class="pbar"><button type="button" id="changemin" class="ptitle" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg><b>Changes</b><span id="changecount"></span></button><button type="button" id="keepall" title="Keep it: save every change">Keep all</button><button type="button" id="removeall">Remove all</button></div><ul id="items"></ul></section>
 <form id="say"><div id="chips" hidden></div><p id="saynote" role="status" hidden></p><textarea id="text" rows="1" placeholder="Ask for a change" aria-label="Message"></textarea><div class="row">
@@ -115,7 +116,8 @@ body.chatting>div#lab{margin-right:var(--chatw)}
 #saynote{margin:0;padding:0 var(--s2);color:var(--warn);font-size:var(--fs-m)}
 /* the terminal takes the talk's place; the box stays under it */
 #termbar{flex:none;margin:0;padding:var(--s2) var(--s4);color:var(--muted);font-size:var(--fs-m);border-bottom:1px solid var(--line)}
-#term{flex:1;min-height:0;border:0;width:100%;background:#1f1e1d}
+#term,#termold{flex:1;min-height:0;border:0;width:100%;background:#1f1e1d}
+#chat.termwait :is(#term,#termold){opacity:.45;transition:opacity .15s}
 #chat.terming #lines,#chat.terming #ctabs,#chat.terming #changeview{display:none}
 /* Chat | Changes: what each message changed; the chat list (put in just before #lines) stays above the tabs */
 #grip{order:-3}#chat header{order:-2}#chats{order:-1}
@@ -124,6 +126,8 @@ body.chatting>div#lab{margin-right:var(--chatw)}
 #chat #ctabs button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
 #changeview{flex:1;min-height:0;overflow:auto;padding:var(--s3)}#changeview[hidden],#lines[hidden],#noturns[hidden]{display:none}
 #noturns{margin:0;color:var(--muted);font-size:var(--fs-m)}
+#hidechanges{font:500 var(--fs-m) var(--sans);height:32px;padding:0 var(--s3);margin-bottom:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);background:var(--surface);color:var(--fg);cursor:pointer}
+#hidechanges[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}#hidechanges:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #turns .turn{border:1px solid var(--line2);border-radius:var(--r-m);padding:var(--s2) var(--s3);margin-bottom:var(--s2)}#turns .turn.at{border-color:var(--accent)}
 #turns .asked{margin:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 #turns time,#turns small{color:var(--muted);font-size:var(--fs-s)}#turns .file{margin-top:var(--s2);font-size:var(--fs-m);overflow-wrap:anywhere}
@@ -304,25 +308,37 @@ side.addEventListener('click',()=>{if(side.classList.contains('mini'))chatOpen(t
 const termb=document.getElementById('termb');let termf=null,termBar=null,termWork=null,termAsk=0,termWait=false;
 function termOn(){return side.classList.contains('terming');}
 function termClose(){termAsk++;termWait=false;side.classList.remove('terming','typing');termb.classList.remove('on');termb.setAttribute('aria-pressed','false');
+ side.classList.remove('termwait');const o=document.getElementById('termold');if(o)o.remove();
  if(termf){termf.remove();termf=null;}if(termBar){termBar.remove();termBar=null;}}
 async function termShow(){const n=++termAsk,at=document.getElementById('lines');termWait=true;
  const old=document.getElementById('termerr');if(old)old.remove();
  side.classList.add('terming');termb.classList.add('on');termb.setAttribute('aria-pressed','true');
  if(!termBar){termBar=document.createElement('p');termBar.id='termbar';side.insertBefore(termBar,at);}
  termBar.textContent='Opening the terminal…';
- let r;try{r=await (await post('chat/terminal',{})).json();}catch(e){r={ok:false,out:'The lab did not answer: is it still running?'};}
- if(n!==termAsk)return;termWait=false;
+ side.classList.add('termwait');
+ /* B26: a dropped kept-alive connection ("Failed to fetch") is asked again, not said as a lab that is gone */
+ let r;for(let i=0;;i++){try{r=await (await post('chat/terminal',{})).json();break;}
+  catch(e){if(i>=3||n!==termAsk){r={ok:false,out:'The lab did not answer: is it still running?'};break;}await new Promise(w=>setTimeout(w,200*(i+1)));}}
+ if(n!==termAsk)return;termWait=false;side.classList.remove('termwait');
  const url=r.path||r.url;  /* path: through the lab itself, so it opens from any device the lab opens on */
  if(!r.ok||!url){termClose();const p=document.createElement('p');p.id='termerr';p.textContent=r.out||r.said||'The terminal did not open.';side.insertBefore(p,at);return;}
  termWork=!!r.work;termBar.textContent=termWork?'Live: what the agent is doing now':'';termKey=r.key||'';side.classList.toggle('typing',!termWork);
- if(!termf||termf.dataset.url!==url){if(termf)termf.remove();termf=document.createElement('iframe');termf.id='term';termf.title='Terminal';
-  termf.dataset.url=url;termf.src=url;termf.addEventListener('load',termTouch);side.insertBefore(termf,at);}}
-/* the terminal is the chat where Claude Code can run in it (chat/status says so); the button goes to the plain chat and
-   back, and the page remembers which. One that does not open leaves the plain chat, and is not tried again by itself */
-let termKey='',termTried=false;
-termb.onclick=()=>{termTried=true;if(termOn()){termClose();kept('labPlainChat','1');}else{kept('labPlainChat','0');termShow();}};
-function termAuto(){if(termTried||!st||!st.terminal||termOn()||kept('labPlainChat')==='1'||!side.classList.contains('open')||side.classList.contains('mini'))return;
- termTried=true;termShow();}
+ if(!termf||termf.dataset.url!==url)termSwap(url,at);}
+/* B26: another chat's terminal loads out of sight; the one shown stays until it has its page, so the panel never
+   shows a white frame mid-load (the old one goes when the new one loads, or after 8 s at most) */
+function termSwap(url,at){const old=termf,f=document.createElement('iframe');f.id='term';f.title='Terminal';f.dataset.url=url;
+ if(old){old.id='termold';const b=old.getBoundingClientRect();
+  f.style.cssText=`position:fixed;left:0;top:0;width:${b.width}px;height:${b.height}px;flex:none;visibility:hidden;pointer-events:none`;}
+ else f.style.visibility='hidden';
+ let done=false;const show=()=>{if(done)return;done=true;if(old)old.remove();f.style.cssText='';};
+ f.addEventListener('load',()=>{try{const d=f.contentDocument,s=d.createElement('style');  /* dark before xterm draws */
+  s.textContent='html,body{background:#1f1e1d;color-scheme:dark}';d.head.append(s);}catch(e){}termTouch();show();});setTimeout(show,8000);
+ termf=f;f.src=url;side.insertBefore(f,old||at);}
+/* B25: every chat opens in the chat view; the terminal shows only when the Terminal button is pressed, and the button
+   goes back to the chat view. Switching chats keeps the terminal the person opened; a reload starts in the chat view */
+let termKey='';
+termb.onclick=()=>{if(termOn())termClose();else termShow();};
+function termAuto(){}
 function typing(){return side.classList.contains('typing')&&!!termf;}
 function termX(){try{return termf.contentWindow.term||null;}catch(e){return null;}}
 /* words for Claude Code's prompt, not sent: a pick, an attached file, dictation. Enter stays the person's */
@@ -499,8 +515,16 @@ function showTab(on,id){document.getElementById('changeview').hidden=!on;documen
  const at=on&&turnsEl.querySelector('.at');if(at)at.scrollIntoView({block:'nearest'});
  if(!on)document.getElementById('lines').scrollTop=1e9;}
 tabChat.onclick=()=>showTab(false);tabChanges.onclick=()=>showTab(true);
+/* F47: Hide changes: the frame shows the page from the base checkout (the lab_base cookie), as before the chat's
+   changes; off again shows the lab worktree's page. A new change turns it off, so the person sees what landed */
+const hideB=document.getElementById('hidechanges');let turnCount=-1;
+function hideChanges(on){if(hideB.getAttribute('aria-pressed')===String(on))return;hideB.setAttribute('aria-pressed',String(on));
+ document.cookie='lab_base='+(on?'1':'0')+'; path=/; SameSite=Strict';
+ const f=document.getElementById('f');try{f.contentWindow.location.reload();}catch(e){f.src=f.src;}}
+document.cookie='lab_base=0; path=/; SameSite=Strict';
+hideB.onclick=()=>hideChanges(hideB.getAttribute('aria-pressed')!=='true');
 async function turns(){let l;try{l=await (await post('chat/turns',{})).json();}catch(e){return;}
- if(!Array.isArray(l))l=[];tabChanges.textContent=l.length?'Changes ('+l.length+')':'Changes';
+ if(!Array.isArray(l))l=[];if(turnCount>=0&&l.length>turnCount)hideChanges(false);turnCount=l.length;tabChanges.textContent=l.length?'Changes ('+l.length+')':'Changes';
  document.getElementById('noturns').hidden=!!l.length;
  turnsEl.replaceChildren(...l.slice().reverse().map(t=>{const a=document.createElement('article'),p=document.createElement('p'),w=document.createElement('time');
   a.className='turn';a.dataset.id=t.id;p.className='asked';p.textContent=t.asked;p.title=t.asked;
