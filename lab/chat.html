@@ -116,7 +116,8 @@ body.chatting>div#lab{margin-right:var(--chatw)}
 #saynote{margin:0;padding:0 var(--s2);color:var(--warn);font-size:var(--fs-m)}
 /* the terminal takes the talk's place; the box stays under it */
 #termbar{flex:none;margin:0;padding:var(--s2) var(--s4);color:var(--muted);font-size:var(--fs-m);border-bottom:1px solid var(--line)}
-#term{flex:1;min-height:0;border:0;width:100%;background:#1f1e1d}
+#term,#termold{flex:1;min-height:0;border:0;width:100%;background:#1f1e1d}
+#chat.termwait :is(#term,#termold){opacity:.45;transition:opacity .15s}
 #chat.terming #lines,#chat.terming #ctabs,#chat.terming #changeview{display:none}
 /* Chat | Changes: what each message changed; the chat list (put in just before #lines) stays above the tabs */
 #grip{order:-3}#chat header{order:-2}#chats{order:-1}
@@ -307,19 +308,32 @@ side.addEventListener('click',()=>{if(side.classList.contains('mini'))chatOpen(t
 const termb=document.getElementById('termb');let termf=null,termBar=null,termWork=null,termAsk=0,termWait=false;
 function termOn(){return side.classList.contains('terming');}
 function termClose(){termAsk++;termWait=false;side.classList.remove('terming','typing');termb.classList.remove('on');termb.setAttribute('aria-pressed','false');
+ side.classList.remove('termwait');const o=document.getElementById('termold');if(o)o.remove();
  if(termf){termf.remove();termf=null;}if(termBar){termBar.remove();termBar=null;}}
 async function termShow(){const n=++termAsk,at=document.getElementById('lines');termWait=true;
  const old=document.getElementById('termerr');if(old)old.remove();
  side.classList.add('terming');termb.classList.add('on');termb.setAttribute('aria-pressed','true');
  if(!termBar){termBar=document.createElement('p');termBar.id='termbar';side.insertBefore(termBar,at);}
  termBar.textContent='Opening the terminal…';
- let r;try{r=await (await post('chat/terminal',{})).json();}catch(e){r={ok:false,out:'The lab did not answer: is it still running?'};}
- if(n!==termAsk)return;termWait=false;
+ side.classList.add('termwait');
+ /* B26: a dropped kept-alive connection ("Failed to fetch") is asked again, not said as a lab that is gone */
+ let r;for(let i=0;;i++){try{r=await (await post('chat/terminal',{})).json();break;}
+  catch(e){if(i>=3||n!==termAsk){r={ok:false,out:'The lab did not answer: is it still running?'};break;}await new Promise(w=>setTimeout(w,200*(i+1)));}}
+ if(n!==termAsk)return;termWait=false;side.classList.remove('termwait');
  const url=r.path||r.url;  /* path: through the lab itself, so it opens from any device the lab opens on */
  if(!r.ok||!url){termClose();const p=document.createElement('p');p.id='termerr';p.textContent=r.out||r.said||'The terminal did not open.';side.insertBefore(p,at);return;}
  termWork=!!r.work;termBar.textContent=termWork?'Live: what the agent is doing now':'';termKey=r.key||'';side.classList.toggle('typing',!termWork);
- if(!termf||termf.dataset.url!==url){if(termf)termf.remove();termf=document.createElement('iframe');termf.id='term';termf.title='Terminal';
-  termf.dataset.url=url;termf.src=url;termf.addEventListener('load',termTouch);side.insertBefore(termf,at);}}
+ if(!termf||termf.dataset.url!==url)termSwap(url,at);}
+/* B26: another chat's terminal loads out of sight; the one shown stays until it has its page, so the panel never
+   shows a white frame mid-load (the old one goes when the new one loads, or after 8 s at most) */
+function termSwap(url,at){const old=termf,f=document.createElement('iframe');f.id='term';f.title='Terminal';f.dataset.url=url;
+ if(old){old.id='termold';const b=old.getBoundingClientRect();
+  f.style.cssText=`position:fixed;left:0;top:0;width:${b.width}px;height:${b.height}px;flex:none;visibility:hidden;pointer-events:none`;}
+ else f.style.visibility='hidden';
+ let done=false;const show=()=>{if(done)return;done=true;if(old)old.remove();f.style.cssText='';};
+ f.addEventListener('load',()=>{try{const d=f.contentDocument,s=d.createElement('style');  /* dark before xterm draws */
+  s.textContent='html,body{background:#1f1e1d;color-scheme:dark}';d.head.append(s);}catch(e){}termTouch();show();});setTimeout(show,8000);
+ termf=f;f.src=url;side.insertBefore(f,old||at);}
 /* the terminal is the chat where Claude Code can run in it (chat/status says so); the button goes to the plain chat and
    back, and the page remembers which. One that does not open leaves the plain chat, and is not tried again by itself */
 let termKey='',termTried=false;
