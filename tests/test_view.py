@@ -205,7 +205,59 @@ def browser_checks(exe: str, tmp: Path) -> None:
         srv.stop()
 
 
+LIVE_STUB = """
+const els={};function el(id){return els[id]||(els[id]={id,hidden:false,textContent:'',dataset:{},
+ classList:{s:new Set(),toggle(c,v){v?this.s.add(c):this.s.delete(c)}}});}
+const reloads=[];
+const document={getElementById:el,querySelectorAll:()=>[]};
+{const e=el('f');e.style={};e.dataset.src='/';e.contentWindow={location:{reload:()=>reloads.push(1)}};}
+const window={};const localStorage=JSON.parse(process.argv[1]||'{}');
+let print='a',editing='0';const timers=[];
+async function fetch(u){return {text:async()=>u==='/lab/print'?print:editing};}
+function setTimeout(fn){timers.push(fn);}
+async function tick(){const fn=timers.shift();if(fn)await fn();}
+"""
+LIVE_RUN = """
+(async()=>{await tick0;
+ const out={liveText:el('live').textContent};
+ editing='1';await tick();out.editing=el('said').textContent;
+ print='b';editing='0';await tick();out.reloads=reloads.length;out.said=el('said').textContent;
+ out.nowHidden=el('now').hidden;if(!el('now').hidden)el('now').onclick();out.reloads2=reloads.length;
+ console.log(JSON.stringify(out));})();
+"""
+
+
+def live_checks() -> None:
+    """F46: the frame's Live switch: its markup, the off state holding the reload, and the agent-editing status."""
+    import shutil
+    from lab import server
+    html = server.frame_html('t')
+    check('id="live"' in html and 'id="now" hidden' in html, 'the frame bar has the Live switch and a hidden reload-now')
+    node = shutil.which('node')
+    if not node:
+        print('no node here: the Live switch script checks skipped')
+        return
+    js = server.FRAME.split('<script>', 1)[1].split('</script>', 1)[0].replace('__WIDTHS__', '{"phone":390}')
+    js = js.replace('\nlook();', '\nconst tick0=look();')
+    prog = LIVE_STUB + js + LIVE_RUN
+    for store, want_reload in (('{}', 1), ('{"labLive":"off"}', 0)):
+        r = subprocess.run([node, '-e', prog, store], capture_output=True, text=True, timeout=30)
+        try:
+            out = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            check(False, f'the Live script runs ({store})', r.stderr)
+            continue
+        check(out['editing'] == 'agent editing\u2026', f'agent editing… shows while the edit is held ({store})', out)
+        check(out['reloads'] == want_reload, f'a change reloads only when live is on ({store})', out)
+        if want_reload:
+            check(out['liveText'] == 'live' and out['said'].startswith('reloaded '), 'live on: reloaded HH:MM', out)
+        else:
+            check(out['liveText'] == 'live off' and out['said'] == 'changes waiting' and not out['nowHidden']
+                  and out['reloads2'] == 1, 'live off: changes waiting, reload now reloads', out)
+
+
 def main() -> None:
+    live_checks()
     with tempfile.TemporaryDirectory(prefix='lab-view-test-', ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         no_browser_checks(tmp)

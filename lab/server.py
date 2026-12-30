@@ -43,7 +43,7 @@ LOOK = 0.3  # s between looks at the watched files
 COOKIE = 'lab_t'
 MAX_BODY = 10 * 1024 * 1024
 # F35: the requests the Lab's pages send by themselves on a timer; they do not keep an idle Lab running
-POLLS = ('/lab/print', '/chat/lines', '/chat/status', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
+POLLS = ('/lab/print', '/lab/editing', '/chat/lines', '/chat/status', '/lab/chats', '/lab/view/screen', '/lab/sleep', '/chat/variations')
 # The chats' terminals (lab/chat.py's Terminals): each ttyd listens on 127.0.0.1 only, so the lab passes it on under
 # this path and it opens from any device the lab opens on. A key is random, so no other page can guess a terminal.
 TTY_PATH = '/lab/chat/tty/'
@@ -103,16 +103,25 @@ nav button{font:inherit;padding:4px 10px;color:inherit;background:none;border:1p
 nav button.on{border-color:var(--accent);color:var(--accent)}
 main{flex:1;display:flex;justify-content:center;overflow:auto}
 iframe{border:0;background:#fff;height:100%;max-width:100%}
-</style></head><body><nav>lab: __NAME__ __BUTTONS__<span id="said"></span></nav>
+</style></head><body><nav>lab: __NAME__ __BUTTONS__<button id="live" title="reload the page when it changes">live</button><button id="now" hidden>reload now</button><span id="said"></span></nav>
 <main><iframe id="f" data-src="/?t=__TOKEN__"></iframe></main><script>
 const W=__WIDTHS__,f=document.getElementById('f');f.src=(window.labUrl||(u=>u))(f.dataset.src);
 function width(k){f.style.width=W[k]+'px';localStorage.labWidth=k;
- document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.w===k));}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>width(b.dataset.w));
+ document.querySelectorAll('nav button[data-w]').forEach(b=>b.classList.toggle('on',b.dataset.w===k));}
+document.querySelectorAll('nav button[data-w]').forEach(b=>b.onclick=()=>width(b.dataset.w));
 width(W[localStorage.labWidth]?localStorage.labWidth:'phone');
-let seen='';
+const live=document.getElementById('live'),now=document.getElementById('now'),said=document.getElementById('said');
+let on=localStorage.labLive!=='off',waiting=false,seen='';
+function showLive(){live.textContent=on?'live':'live off';live.classList.toggle('on',on);now.hidden=on||!waiting;}
+function reload(){f.contentWindow.location.reload();waiting=false;
+ said.textContent='reloaded '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});showLive();}
+live.onclick=()=>{on=!on;localStorage.labLive=on?'on':'off';if(on&&waiting)reload();showLive();};
+now.onclick=reload;showLive();
 async function look(){try{const p=await (await fetch('/lab/print')).text();
- if(seen&&p!==seen){f.contentWindow.location.reload();document.getElementById('said').textContent='reloaded '+new Date().toLocaleTimeString();}
+ const ed=await (await fetch('/lab/editing')).text();
+ if(seen&&p!==seen){if(on)reload();else{waiting=true;said.textContent='changes waiting';showLive();}}
+ else if(ed==='1')said.textContent='agent editing\u2026';
+ else if(said.textContent==='agent editing\u2026')said.textContent=waiting?'changes waiting':'';
  seen=p;}catch(e){}setTimeout(look,500);}
 look();
 </script></body></html>"""
@@ -240,6 +249,9 @@ class Handler(BaseHTTPRequestHandler):
                                  [('Set-Cookie', lab_sleep.frame_cookie())])
             if path == '/lab/print':
                 return self.send(200, self.server.lab.print, cookie=set_cookie)
+            if path == '/lab/editing':  # F46: '1' while the shown chat's agent is mid-edit and the reload is held
+                hold = getattr(self.server.lab.adapter, 'hold', None)
+                return self.send(200, '1' if hold is not None and hold() else '0', cookie=set_cookie)
         if path == '/lab/options' and self.command in ('GET', 'HEAD', 'POST'):  # F45: the options bar
             adapter = lab_options.owner(self.server.lab.adapter)
             if self.command == 'POST':
