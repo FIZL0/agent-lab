@@ -334,12 +334,11 @@ function termSwap(url,at){const old=termf,f=document.createElement('iframe');f.i
  f.addEventListener('load',()=>{try{const d=f.contentDocument,s=d.createElement('style');  /* dark before xterm draws */
   s.textContent='html,body{background:#1f1e1d;color-scheme:dark}';d.head.append(s);}catch(e){}termTouch();show();});setTimeout(show,8000);
  termf=f;f.src=url;side.insertBefore(f,old||at);}
-/* the terminal is the chat where Claude Code can run in it (chat/status says so); the button goes to the plain chat and
-   back, and the page remembers which. One that does not open leaves the plain chat, and is not tried again by itself */
-let termKey='',termTried=false;
-termb.onclick=()=>{termTried=true;if(termOn()){termClose();kept('labPlainChat','1');}else{kept('labPlainChat','0');termShow();}};
-function termAuto(){if(termTried||!st||!st.terminal||termOn()||kept('labPlainChat')==='1'||!side.classList.contains('open')||side.classList.contains('mini'))return;
- termTried=true;termShow();}
+/* B25: every chat opens in the chat view; the terminal shows only when the Terminal button is pressed, and the button
+   goes back to the chat view. Switching chats keeps the terminal the person opened; a reload starts in the chat view */
+let termKey='';
+termb.onclick=()=>{if(termOn())termClose();else termShow();};
+function termAuto(){}
 function typing(){return side.classList.contains('typing')&&!!termf;}
 function termX(){try{return termf.contentWindow.term||null;}catch(e){return null;}}
 /* words for Claude Code's prompt, not sent: a pick, an attached file, dictation. Enter stays the person's */
