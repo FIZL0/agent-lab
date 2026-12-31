@@ -62,7 +62,11 @@ from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 # the agent; the prompt goes last. `claude -p` cannot ask for a command's approval, so the lab's own tools (the view's
 # screenshots, the sleep) and Read (to look at the screenshots) are allowed up front; each flag holds one rule with
 # `=`, as --allowedTools alone would take the prompt for a rule too.
-AGENT = ['claude', '-p', '--permission-mode', 'acceptEdits', '--allowedTools=Bash(python3 -m lab.view:*)',
+# B27: started as a task runner starts its agents, with permissions bypassed (and the bypass dialog skipped), so no tool
+# (a web search, an edit) stops on 'Do you want to proceed?'; the lab worktree is the agent's own place.
+BYPASS = ['--permission-mode', 'bypassPermissions', '--disallowedTools', 'AskUserQuestion',
+          '--settings', '{"skipDangerousModePermissionPrompt": true}']
+AGENT = ['claude', '-p', *BYPASS, '--allowedTools=Bash(python3 -m lab.view:*)',
          '--allowedTools=Bash(python3 -m lab.sleep:*)', '--allowedTools=Read']
 
 
@@ -371,13 +375,13 @@ class Chat:
             self.write_log('')  # so it is there to follow
             return ['tail', '-n', '+1', '-F', str(self.log())]
         if not self.claude():
-            return TERMINAL if not self.session else ['claude', '--resume', self.session, '--permission-mode', 'acceptEdits']
+            return TERMINAL if not self.session else ['claude', '--resume', self.session, *BYPASS]
         if not self.session:  # named before it starts, so a closed terminal, or a Say, goes on with the same session
             import uuid
             self.session = str(uuid.uuid4())
         flags = [a for a in self.agent[1:] if a not in ('-p', '--print')]
         if not any(a.startswith('--permission-mode') for a in flags):
-            flags += ['--permission-mode', 'acceptEdits']
+            flags += BYPASS
         return ['sh', '-c', 'c=$1 s=$2; shift 2; "$c" --resume "$s" "$@" || exec "$c" --session-id "$s" "$@"', 'claude',
                 self.agent[0], self.session, *flags, '--append-system-prompt', self.terminal_brief()]
 
@@ -768,7 +772,7 @@ def apply_kept(root: Path, wt: Path, patch: Path) -> tuple[str, bool]:
 
 
 # the chat's own session, resumed in a terminal; B21: before any Say there is none to continue, so start a new one
-TERMINAL = ['sh', '-c', 'claude --continue --permission-mode acceptEdits || exec claude --permission-mode acceptEdits']
+TERMINAL = ['sh', '-c', 'claude --continue "$@" || exec claude "$@"', 'claude', *BYPASS]
 
 # the ttyd page: the chat's own ground and size, and no "leave this page?" when the frame changes
 LOOK = ['-t', 'fontSize=13', '-t', 'disableLeaveAlert=true', '-t', 'theme={"background":"#1f1e1d","foreground":"#f3f1ea"}']
