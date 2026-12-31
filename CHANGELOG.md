@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.1
+
 - Fixed: lab chat panel opens every chat in the chat view; the terminal shows only via the Terminal button (B25)
 ## 0.3.0
 
