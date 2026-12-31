@@ -29,6 +29,7 @@ Routes, beside the lab chat's own (/lab/chat/lines, /tap, /say, /keep go to the 
 from __future__ import annotations
 
 import argparse
+import re
 import shlex
 import subprocess
 import sys
@@ -47,6 +48,45 @@ from lab.adapter import Adapter, Answer, Request, load  # noqa: E402
 CHATS_HTML = Path(__file__).resolve().parent / 'chats.html'
 NAME_LEN = 40  # a chat's name: the first words the person said in it, at most this long
 TITLE_LEN = 80  # a name the person gave a chat (Rename), at most this long, as the run page's
+
+
+STOP = set("""a an the and or but if then so to of in on at by for with from into onto about as is are was were be
+been being am do does did can could will would should shall may might must i me my we our you your it its this that
+these those there here please pls make let lets just also some any all more less very really bit little now again get
+put show change add set use want need like would could see look give take try have has had what how why when where
+which who not no yes ok okay thanks thank hi hello hey too than one them they their he she him her up down out over""".split())
+TITLE_WORDS = 5  # an automatic chat name: at most this many words of what the chat is about
+
+
+def topic_words(text: str) -> list[str]:
+    """The words of a message that say what it is about: no filler words, no numbers or one-letter words."""
+    words = re.findall(r"[A-Za-z][A-Za-z0-9'-]*", text)
+    return [w for w in words if len(w) > 1 and w.lower() not in STOP]
+
+
+def purpose_title(text: str) -> str:
+    """A short name (2-5 words) for what a message is about, e.g. 'make the header blue' -> 'Header blue'."""
+    words = topic_words(text)[:TITLE_WORDS]
+    if len(words) < 2:  # too few topic words to name it ('make it red'): its first words as said
+        words = text.split()[:TITLE_WORDS]
+    if not words:
+        return ''
+    title = ' '.join(words)
+    return title[0].upper() + title[1:]
+
+
+def auto_title(said: list[str]) -> str:
+    """A chat's automatic name from what the person said: set by the first message, and set again when a message
+    moves to another topic (it shares no topic word with the talk so far); short replies ('ok', 'yes') keep it."""
+    title, seen = '', set()
+    for text in said:
+        words = {w.lower() for w in topic_words(text)}
+        if not words:
+            continue
+        if not title or (len(words) >= 2 and not words & seen):
+            title, seen = purpose_title(text), set()
+        seen |= words
+    return title
 
 
 class ListedChat(lab_chat.Chat):
@@ -76,7 +116,7 @@ class ListedChat(lab_chat.Chat):
             return self.title
         with self.lock:
             said = next((ln['text'] for ln in self.lines if ln['who'] == 'person'), '')
-        said = ' '.join(said.split())
+        said = auto_title([ln['text'] for ln in self.lines if ln['who'] == 'person']) or ' '.join(said.split())
         if not said:  # talked to in its terminal only: its number tells it from the others
             return f'Chat {self.id[1:]}' if self.session else 'New chat'
         return said if len(said) <= NAME_LEN else said[:NAME_LEN - 1].rstrip() + '…'

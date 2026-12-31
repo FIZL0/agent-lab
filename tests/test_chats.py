@@ -82,6 +82,29 @@ def until(test, seconds=15):
     return test()
 
 
+# F51: a chat names itself by its purpose, and renames when the talk moves on; a name the person gave stays
+check(CS.purpose_title('Please make the header background darker blue on phones') == 'Header background darker blue phones',
+      'a first message gives a short purpose title', CS.purpose_title('Please make the header background darker blue'))
+check(2 <= len(CS.auto_title(['can you fix the login button alignment']).split()) <= 5,
+      'an automatic title has 2-5 words')
+check(CS.auto_title(['fix the login button alignment', 'ok', 'the button should be wider']) == 'Fix login button alignment',
+      'short replies and talk on the same topic keep the title')
+check(CS.auto_title(['fix the login button alignment', 'now the footer copyright text']) == 'Footer copyright text',
+      'a message on another topic renames the chat')
+
+
+class _Named:
+    lock = __import__('threading').Lock()
+    session, id, title = '', 'c1', ''
+    lines = [{'who': 'person', 'text': 'fix the login button alignment'}]
+
+
+_named = _Named()
+check(CS.ListedChat.name.fget(_named) == 'Fix login button alignment', 'a new chat gets a purpose title after its first message')
+_named.title = 'My own name'
+_named.lines.append({'who': 'person', 'text': 'now the footer copyright text'})
+check(CS.ListedChat.name.fget(_named) == 'My own name', "a renamed chat keeps the person's name")
+
 if shutil.which('git') is None:
     print('skip test_chats: no git here')
     sys.exit(0)
@@ -147,7 +170,7 @@ try:
         check(second != first, 'New chat makes another chat')
         listing = json.loads(call(f'{base}/lab/chats{q}')[1])
         check([c['open'] for c in listing] == [False, True], 'the new chat is the open one')
-        check(listing[0]['name'] == 'make it red', 'a chat is named by the first thing said in it')
+        check(listing[0]['name'] == 'Make it red', 'a chat is named by the first thing said in it')
         check(json.loads(call(f'{base}/lab/chat/lines{q}')[1]) == [], 'the new chat has no lines of its own yet')
         check('make it red' not in call(f'{base}/{q}')[1],
               'a chat with no worktree yet shows the project checkout, not the other chat\'s change')
@@ -193,7 +216,7 @@ try:
               json.loads(call(f'{base}/lab/chats{q}')[1])[1]['name'] == 'Blue one',
               'rename gives a chat the name the person typed')
         call(f'{base}/lab/chats/rename{q}', {'id': second, 'title': ''})
-        check(json.loads(call(f'{base}/lab/chats{q}')[1])[1]['name'] == 'make it blue',
+        check(json.loads(call(f'{base}/lab/chats{q}')[1])[1]['name'] == 'Make it blue',
               'an empty name goes back to the first thing said in it')
         check(call(f'{base}/lab/chats/rename{q}', {'id': 'nope', 'title': 'x'})[0] == 404 and
               call(f'{base}/lab/chats/remove{q}', {'id': 'nope'})[0] == 404, 'rename or remove a chat not there: 404')
