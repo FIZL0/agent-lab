@@ -5,9 +5,9 @@
 <div id="ctabs" role="tablist"><button type="button" role="tab" id="tabchat" aria-selected="true">Chat</button><button type="button" role="tab" id="tabchanges" aria-selected="false">Changes</button></div>
 <div id="lines"></div>
 <div id="changeview" role="tabpanel" aria-label="Changes" hidden>
-<button type="button" id="hidechanges" aria-pressed="false" title="Show the page as it was before this chat's changes">Hide changes</button>
+<button type="button" id="hidechanges" class="ib" aria-pressed="false" title="Hide changes: show the page as it was before this chat's changes" aria-label="Hide changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a13 13 0 0 1-2.6 3.4M6.6 7.6C4.6 8.9 3.2 10.8 2.5 12c1 2 4.5 6 9.5 6a9.6 9.6 0 0 0 4.4-1.1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
 <p id="noturns">No changes yet. Each message that changes the page is listed here with what it changed.</p><div id="turns"></div></div>
-<section id="changes" class="min" aria-label="Changes" hidden><div class="pbar"><button type="button" id="changemin" class="ptitle" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg><b>Changes</b><span id="changecount"></span></button><button type="button" id="keepall" title="Keep it: save every change">Keep all</button><button type="button" id="removeall">Remove all</button></div><ul id="items"></ul></section>
+<section id="changes" class="min" aria-label="Changes" hidden><div class="pbar"><button type="button" id="changemin" class="ptitle" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg><b>Changes</b><span id="changecount"></span></button><button type="button" id="keepall" class="ib" title="Keep all: save every change" aria-label="Keep all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button type="button" id="removeall" class="ib" title="Remove all: put every file back" aria-label="Remove all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5"/></svg></button></div><ul id="items"></ul></section>
 <form id="say"><div id="chips" hidden></div><p id="saynote" role="status" hidden></p><textarea id="text" rows="1" placeholder="Ask for a change" aria-label="Message"></textarea><div class="row">
 <button type="button" id="attach" class="ib" title="Attach pictures or files (or paste or drop them in the box)" aria-label="Attach pictures or files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.7 1.7 0 0 1-2.5-2.5l7.8-7.8"/></svg></button><input type="file" id="pickfile" multiple hidden>
 <button type="button" id="mic" class="ib" title="Say it: the words go into the box" aria-label="Dictate" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></button>
@@ -126,7 +126,8 @@ body.chatting>div#lab{margin-right:var(--chatw)}
 #chat #ctabs button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
 #changeview{flex:1;min-height:0;overflow:auto;padding:var(--s3)}#changeview[hidden],#lines[hidden],#noturns[hidden]{display:none}
 #noturns{margin:0;color:var(--muted);font-size:var(--fs-m)}
-#hidechanges{font:500 var(--fs-m) var(--sans);height:32px;padding:0 var(--s3);margin-bottom:var(--s2);border:1px solid var(--line2);border-radius:var(--r-m);background:var(--surface);color:var(--fg);cursor:pointer}
+#chat #hidechanges{margin-bottom:var(--s2);border:1px solid var(--line2)}
+#chat #removeall.sure{color:var(--bad);border-color:var(--bad)}
 #chat #hidechanges[aria-pressed="true"],#chat #hidechanges[aria-pressed="true"]:hover{background:var(--accent);border-color:var(--accent);color:var(--bg)}#hidechanges:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #turns .turn{border:1px solid var(--line2);border-radius:var(--r-m);padding:var(--s2) var(--s3);margin-bottom:var(--s2)}#turns .turn.at{border-color:var(--accent)}
 #turns .asked{margin:0;font-weight:600;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -480,6 +481,16 @@ document.getElementById('say').onsubmit=ev=>{ev.preventDefault();if(rec){rec.onr
 box.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){ev.preventDefault();document.getElementById('say').requestSubmit();}});
 /* F27d: the change list: each file the chat changed, with Keep and Remove, and Keep all and Remove all. It is one line
    until its bar is pressed, and stays as the person left it */
+const ICON_KEEP='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',ICON_REMOVE='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5"/></svg>';
+/* F48: what a change was, in one line: the agent's note or the lab's summary; a bare 'Changed 7 lines' is made plainer from the diff:
+   the function or rule it touched (the hunk header or an added line), e.g. 'Changed loadHome' */
+function changeSay(x){const said=x.note||x.summary||'';if(said&&!/^Changed (\d+ lines?|the file)$/.test(said))return said;
+ const d=x.diff||'',fn=/^@@[^@]*@@\s*(?:.*?\bfunction\s+([\w$]+)|.*?([\w$.#-]+)\s*[({])/m.exec(d)||/^[+-]\s*(?:async\s+)?(?:function\s+([\w$]+)|(?:const|let|var)\s+([\w$]+)\s*=|([\w$.#-]+)\s*\{)/m.exec(d),
+  add=(d.match(/^\+(?!\+\+)/gm)||[]).length,del=(d.match(/^-(?!--)/gm)||[]).length,name=fn&&(fn[1]||fn[2]||fn[3]);
+ const verb=add&&!del?'Added to':del&&!add?'Removed from':'Changed';
+ if(name)return verb+' '+name;
+ const ln=(d.split('\n').find(l=>/^\+(?!\+\+)\s*\S/.test(l))||'').slice(1).trim();
+ return ln?(add&&!del?'Added ':'Changed to ')+'\u201c'+(ln.length>40?ln.slice(0,39)+'\u2026':ln)+'\u201d':said||x.name;}
 const itemsEl=document.getElementById('items'),changesEl=document.getElementById('changes'),changeB=document.getElementById('changemin');let seenItems='';
 const changeKey='labChangesOpen:'+document.title;
 function changeMin(on){changesEl.classList.toggle('min',on);changeB.setAttribute('aria-expanded',on?'false':'true');changeB.title=on?'Show the changes':'Minimize the changes';}
@@ -489,20 +500,22 @@ async function items(){let l=[];try{l=await (await post('chat/items',{})).json()
  if(!Array.isArray(l))l=[];
  const k=JSON.stringify(l);if(k===seenItems)return;seenItems=k;changesEl.hidden=!l.length;
  document.getElementById('changecount').textContent=l.length+(l.length===1?' file':' files');
- itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=x.summary||x.name;
+ itemsEl.replaceChildren(...l.map(x=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=changeSay(x);s.className='say';
   const fn=document.createElement('small');fn.textContent=x.file||'';s.append(document.createElement('br'),fn);
   const d=document.createElement('details'),sm=document.createElement('summary'),pre=document.createElement('pre');sm.textContent='Show the change';
   for(const ln of (x.diff||'').split('\n')){const r=document.createElement('div');r.textContent=ln;if(ln[0]==='+'&&!ln.startsWith('+++'))r.className='add';else if(ln[0]==='-'&&!ln.startsWith('---'))r.className='del';pre.append(r);}
   d.append(sm,pre);
-  const kb=document.createElement('button'),rb=document.createElement('button');kb.type=rb.type='button';kb.textContent='Keep';rb.textContent='Remove';
+  const kb=document.createElement('button'),rb=document.createElement('button');kb.type=rb.type='button';kb.className=rb.className='ib';kb.innerHTML=ICON_KEEP;rb.innerHTML=ICON_REMOVE;
+  kb.title='Keep: save this change';rb.title='Remove: put this file back';
   kb.setAttribute('aria-label','Keep '+x.name);rb.setAttribute('aria-label','Remove '+x.name);
   kb.onclick=()=>post('chat/keep',{only:[x.path]}).then(items);rb.onclick=()=>post('chat/remove',{path:x.path}).then(items);
   li.append(s,kb,rb,d);return li;}));}
 document.getElementById('keepall').onclick=()=>post('chat/keep',{}).then(items);
 /* Remove all asks in its own place: a second press within 4 s does it */
 const removeB=document.getElementById('removeall');let sureT=0;
-removeB.onclick=()=>{if(sureT){clearTimeout(sureT);sureT=0;removeB.textContent='Remove all';post('chat/remove',{}).then(items);return;}
- removeB.textContent='Yes, remove all';sureT=setTimeout(()=>{sureT=0;removeB.textContent='Remove all';},4000);};
+function removeSure(on){removeB.classList.toggle('sure',on);removeB.title=on?'Press again to remove all':'Remove all: put every file back';removeB.setAttribute('aria-label',on?'Yes, remove all':'Remove all');}
+removeB.onclick=()=>{if(sureT){clearTimeout(sureT);sureT=0;removeSure(false);post('chat/remove',{}).then(items);return;}
+ removeSure(true);sureT=setTimeout(()=>{sureT=0;removeSure(false);},4000);};
 setInterval(items,2000);items();
 /* the Changes tab: what each message changed, newest first; a reply that changed files opens it at its own entry */
 function diffBox(x){const d=document.createElement('details'),sm=document.createElement('summary'),pre=document.createElement('pre');sm.textContent='Show the change';
@@ -530,7 +543,7 @@ async function turns(){let l;try{l=await (await post('chat/turns',{})).json();}c
   a.className='turn';a.dataset.id=t.id;p.className='asked';p.textContent=t.asked;p.title=t.asked;
   w.textContent=new Date(t.at*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});a.append(p,w);
   for(const x of t.files){const f=document.createElement('div'),n=document.createElement('small');f.className='file';
-   f.textContent=x.summary;n.textContent=x.file;f.append(document.createElement('br'),n,diffBox(x));a.append(f);}
+   f.textContent=changeSay(x);n.textContent=x.file;f.append(document.createElement('br'),n,diffBox(x));a.append(f);}
   return a;}));}
 /* what is being worked on, last in the lines: the state, the agent's last steps, and Watch live. The lab says it is at
    work (chat/status), so it holds for a queued message, after a reload and in every tab, not only from this tab's Send */

@@ -537,6 +537,31 @@ finally:
     shutil.rmtree(_ct, ignore_errors=True)
 check('id="keepall"' in H and 'id="removeall"' in H and "post('chat/remove'" in H, 'the panel has the change list')
 
+# F48: icon buttons with title tooltips and aria-labels, and a summary line for each changed file
+import re  # noqa: E402
+for _id, _lab in (('hidechanges', 'Hide changes'), ('keepall', 'Keep all'), ('removeall', 'Remove all')):
+    _m = re.search(r'<button[^>]*id="' + _id + r'"[^>]*>(.*?)</button>', H)
+    check(_m and 'class="ib"' in _m.group(0) and 'title="' in _m.group(0) and f'aria-label="{_lab}"' in _m.group(0)
+          and _m.group(1).startswith('<svg') and not re.sub(r'<[^>]+>', '', _m.group(1)).strip(),
+          f'F48: {_lab} is an icon button with a tooltip and an aria-label')
+check("kb.innerHTML=ICON_KEEP;rb.innerHTML=ICON_REMOVE" in H and "kb.title=" in H and "rb.title=" in H
+      and "setAttribute('aria-label','Keep '+x.name)" in H, 'F48: Keep and Remove of a file are icon buttons')
+check("textContent='Keep'" not in H and "textContent='Remove all'" not in H, 'F48: no big text buttons left')
+_node = shutil.which('node')
+if not _node:
+    print('skip: F48 changeSay check needs node')
+else:
+    _fn = re.search(r'function changeSay\(x\)\{.*?\n(?=const itemsEl)', H, re.S).group(0)
+    _js = _fn + ('console.log(JSON.stringify(['
+                 'changeSay({summary:"Changed 7 lines",diff:"@@ -3,4 +3,5 @@ async function loadHome() {\\n+  retry();\\n"}),'
+                 'changeSay({summary:"Changed the Tap button to Go",diff:""}),'
+                 'changeSay({note:"Added a retry to loadHome",summary:"Changed 2 lines"}),'
+                 'changeSay({summary:"Changed 1 line",diff:"@@ -1 +1 @@\\n-a\\n+hello world\\n"})]))')
+    _out = subprocess.run([_node, '-e', _js], capture_output=True, text=True).stdout.strip()
+    check(_out == json.dumps(['Added to loadHome', 'Changed the Tap button to Go', 'Added a retry to loadHome',
+                              'Changed to \u201chello world\u201d'], separators=(',', ':'), ensure_ascii=False),
+          f'F48: each file says what the change was, not just a line count: {_out}')
+
 # B16: the chat page works behind any path prefix (the run page's /lab): its addresses are relative to /lab/chat
 import re as _re  # noqa: E402
 from urllib.parse import urljoin as _urljoin  # noqa: E402
