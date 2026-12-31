@@ -337,6 +337,11 @@ def project_root(adapter: Adapter) -> Path:
     return Path(git('rev-parse', '--show-toplevel', cwd=Path(adapter.page_dir)).strip()).resolve()
 
 
+# F50: a lab chat tries ideas on the page instead of describing a plan and waiting.
+LAB_PURPOSE = (' This checkout is a throwaway lab: edits are cheap and reversible. When the person asks how something '
+               'would work, or wants to try or concept an idea, build it on the page right away instead of describing a '
+               'plan, then say briefly what changed.')
+
 class Chat:
     """The chat's lines, its lab worktree, the agent, and Keep it, for one project's adapter."""
 
@@ -421,6 +426,7 @@ class Chat:
         else:
             brief = ('You edit the page in this checkout: only files under ' +
                      ', '.join(p + '/' for p in self.paths()) + '.')
+        brief += LAB_PURPOSE
         sleep = ''
         if self.base and SLEEP.is_file():  # the page can be put to sleep (lab/sleep.py) to try going to the background
             lab = f'{self.base} --token {shlex.quote(self.token)}'
@@ -509,6 +515,7 @@ class Chat:
             brief = self.adapter.chat_brief()
         else:
             brief = ('You edit the page in this checkout: only files under ' + ', '.join(p + '/' for p in self.paths()) + '.')
+        brief += LAB_PURPOSE
         brief += (' The person sees the page in a frame beside this terminal; it reloads by itself after an edit. '
                   '"[Picked NAME: FILE]" in a message is a part of the page they pointed at, and "[Attached: FILE]" a file '
                   'they sent: read FILE.')

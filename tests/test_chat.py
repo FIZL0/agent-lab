@@ -650,5 +650,22 @@ try:
 finally:
     shutil.rmtree(_sb, ignore_errors=True)
 
+# F50: both briefs say this is a lab, with and without an adapter's chat_brief()
+_lb = Path(tempfile.mkdtemp())
+try:
+    (_lb / 'page').mkdir()
+    (_lb / 'page' / 'index.html').write_text('<h1>Hi</h1>')
+    _lc = C.Chat(Adapter(name='labline', page_dir=_lb / 'page'), root=_lb, agent=['echo'])
+    _lc.worktree = _lb
+    for _name, _ad in (('default', None), ('adapter', type('A', (), {'chat_brief': lambda self: 'Adapter brief.'})())):
+        if _ad is not None:
+            _lc.adapter = _ad
+        _p, _t = _lc.prompt('how would a menu work?', []), _lc.terminal_brief()
+        check(C.LAB_PURPOSE.strip() in _p and C.LAB_PURPOSE.strip() in _t, f'{_name}: both briefs carry the lab line')
+        if _ad is not None:
+            check(_p.startswith('Adapter brief.') and _t.startswith('Adapter brief.'), 'the lab line is appended to chat_brief()')
+finally:
+    shutil.rmtree(_lb, ignore_errors=True)
+
 print(f'{len(FAILED)} failed' if FAILED else 'all ok')
 sys.exit(1 if FAILED else 0)
