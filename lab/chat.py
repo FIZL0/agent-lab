@@ -141,6 +141,87 @@ def plain_tap(t: dict) -> str:
     return f'Tapped: {where}'
 
 
+# F49b: from the taps' selectors to the source lines that make them, so the agent edits without searching
+SOURCE_EXT = {'.html', '.htm', '.css', '.js', '.mjs', '.ts', '.py', '.svg', '.json', '.md'}
+TAP_SELECTOR = re.compile(r'^Tapped (.+?)(?: "| at \d)|selector `([^`]+)`')
+
+
+def tap_selectors(taps: list[str]) -> list[str]:
+    """The selectors named in the tap and pick lines, in order, once each."""
+    out = []
+    for t in taps:
+        for line in t.splitlines():
+            m = TAP_SELECTOR.search(line)
+            sel = m and (m.group(1) or m.group(2) or '').strip()
+            if sel and sel != '?' and sel not in out:
+                out.append(sel)
+    return out
+
+
+def source_files(dirs: list[Path], limit: int = 200) -> list[Path]:
+    """The page's source files under these folders (no hidden ones), sorted."""
+    found = []
+    for d in dirs:
+        if d.is_file():
+            found.append(d)
+            continue
+        if not d.is_dir():
+            continue
+        for p in sorted(d.rglob('*')):
+            if (p.is_file() and p.suffix.lower() in SOURCE_EXT and
+                    not any(x.startswith('.') or x == 'node_modules' for x in p.relative_to(d).parts)):
+                found.append(p)
+                if len(found) >= limit:
+                    return found
+    return found
+
+
+def selector_hooks(sel: str) -> list[tuple[str, re.Pattern]]:
+    """What to look for in the source for a selector: its last part's id, then classes, then tag; most precise first."""
+    last = re.split(r'\s*[> +~]\s*', sel.strip())[-1]
+    last = re.sub(r':[\w-]+(\([^)]*\))?', '', last)  # :nth-of-type(2) and the like
+    hooks = [(f'#{i}', re.compile(r'id=["\']%s["\']|#%s\b|getElementById\(["\']%s' % ((re.escape(i),) * 3)))
+             for i in re.findall(r'#([\w-]+)', last)]
+    hooks += [(f'.{c}', re.compile(r'class=["\'][^"\']*\b%s\b|\.%s\b' % ((re.escape(c),) * 2)))
+              for c in re.findall(r'\.([\w-]+)', last)]
+    if not hooks and (tag := re.match(r'[a-zA-Z][\w-]*', last)):
+        hooks.append((tag.group(0), re.compile(r'<%s[\s>]' % re.escape(tag.group(0)))))
+    return hooks
+
+
+def source_lines(sel: str, files: list[Path], base: Path, most: int = 4) -> list[str]:
+    """`file:line` places where the selector's element is written or styled, the most precise hook first."""
+    for _name, pat in selector_hooks(sel):
+        hits = []
+        for f in files:
+            try:
+                text = f.read_text(errors='replace')
+            except OSError:
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                if pat.search(line):
+                    hits.append(f'{f.relative_to(base).as_posix()}:{n}')
+                    if len(hits) >= most:
+                        return hits
+        if hits:
+            return hits
+    return []
+
+
+def file_map(files: list[Path], base: Path, most: int = 30) -> str:
+    """A short map of the page's files: each with its line count."""
+    rows = []
+    for f in files[:most]:
+        try:
+            n = len(f.read_text(errors='replace').splitlines())
+        except OSError:
+            continue
+        rows.append(f'  {f.relative_to(base).as_posix()} ({n} lines)')
+    if len(files) > most:
+        rows.append(f'  ... and {len(files) - most} more')
+    return '\n'.join(rows)
+
+
 def git(*args, cwd: Path, check: bool = True) -> str:
     return subprocess.run(['git', *args], cwd=cwd, check=check, capture_output=True, text=True).stdout
 
@@ -335,8 +416,23 @@ class Chat:
         if self.url and getattr(self, 'view', None) is not None:  # the person's screen, and lab/view.py to see it
             sleep += view.prompt_part(self.url, self.view.screen.get(), ROOT)
         said = fill_view(said, self.url)
-        return (f'{brief} The person looked at these elements:\n{where}\n\nThey ask: {said}\n'
-                f'Make the change, then say in one or two lines what you changed.{sleep}')
+        return (f'{brief} The person looked at these elements:\n{where}\n{self.source_part(taps)}\nThey ask: {said}\n'
+                f'Make the change at once in the files named above, without searching the project first; take a '
+                f'screenshot only when the change cannot be checked otherwise or the person asks for one. '
+                f'Then say in one or two lines what you changed.{sleep}')
+
+    def source_part(self, taps: list[str] | None = None) -> str:
+        """F49b: where each tapped element is in the source, and a short map of the page's files."""
+        base = Path(self.worktree or self.root)
+        files = source_files([base / p for p in self.paths()])
+        if not files:
+            return ''
+        out = []
+        for sel in tap_selectors(self.taps if taps is None else taps):
+            hits = source_lines(sel, files, base)
+            out.append(f'  {sel} -> ' + (', '.join(hits) if hits else 'not found in the page files'))
+        part = ('Where they are in the source:\n' + '\n'.join(out) + '\n') if out else ''
+        return part + "The page's files:\n" + file_map(files, base) + '\n'
 
     def save_pictures(self, pictures) -> list[str]:
         """Pictures pasted or dropped into the message box (data: URLs), saved under place()/pictures; their paths."""

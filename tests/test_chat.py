@@ -146,6 +146,14 @@ try:
         check('main > h1#hi' in chat.prompt('x') and 'page width 390px' in chat.prompt('x') and
               'Phone layout of Greeting' in chat.prompt('x') and 'only files under page/' in chat.prompt('x'),
               "the agent's prompt carries the selector detail, the plain words and the page folder")
+        asked = chat.prompt('x', ['Tapped main > h1#greeting "Hello" at 0,40 390x24, page width 390px',
+                                  'Picked the title: selector `body > h1`, 390x24 px at 0,0 on a 390 px wide page'])
+        check('h1#greeting -> page/index.html:12' in asked and 'body > h1 -> page/index.html:12' in asked,
+              "the prompt names each tapped element's source file and line (by id, else by tag)")
+        check("The page's files:\n  page/index.html (" in asked, "the prompt carries a short map of the page's files")
+        check('without searching' in asked and 'screenshot only when' in asked,
+              'the prompt says to edit at once and take a screenshot only when needed')
+        check('main > h1#hi -> not found' in chat.prompt('x'), 'a selector with no source line says so')
         check(chat.url == f'{base}/lab?t={T}', 'the chat knows its lab URL')
         asked = chat.prompt('take a shot: python3 -m lab.view shot, then `python3 -m lab.view record --tap h1`')
         views = asked.split('python3 -m lab.view ')[1:]
