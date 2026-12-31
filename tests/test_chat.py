@@ -227,6 +227,13 @@ try:
           "agent-runner's prompt names its page files and its style guide")
     chat.say('make it blue', wait=True)
     check(chat.lines[-1]['text'] == 'done', 'the agent ran')
+    tl = chat.lines[-1].get('timing', '')
+    check(tl.startswith('⏱ agent started ') and 'first event' in tl and 'agent done' in tl and tl.endswith('s')
+          and ' edit ' in tl, f'F49a: the turn says its timing in seconds: {tl!r}')
+    check('⏱' in chat.log().read_text(encoding='utf-8'), 'F49a: the timing is in the turn log too')
+    chat.heard(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Edit', 'input': {}}]}}),
+               {'plain': []}, True)
+    check(any(w == 'Edit' for w, _ in chat.clock), 'F49a: a tool call is timed by its name')
     check(chat.worktree is not None and (co / '.runner' / 'lab') in chat.worktree.parents,
           "agent-runner's lab worktree is under .runner/lab")
     check(Path(ar.page_dir) == chat.worktree / 'agent_runner' / 'page' and '/* lab */' in ar.page_html(),

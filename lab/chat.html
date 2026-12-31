@@ -625,6 +625,7 @@ function lineEl(x){const p=document.createElement('p');
  if(x.who==='agent'){const d=document.createElement('div');d.className='agent';d.innerHTML=md(x.text);
   if(x.turn){const b=document.createElement('button');b.type='button';b.className='seechange';
    b.textContent=x.changed+(x.changed===1?' file':' files')+' changed: see what';b.onclick=()=>turns().then(()=>showTab(true,x.turn));d.append(b);}
+  if(x.timing){const t=document.createElement('small');t.className='timing';t.textContent=x.timing;t.style.cssText='display:block;color:var(--muted)';d.append(t);}
   return d;}
  if(x.who==='person'&&(x.pictures||x.files||x.queued)){const d=document.createElement('div');d.className='person'+(x.queued?' queued':'');
   if(x.text){const t=document.createElement('p');t.textContent=x.text;d.append(t);}

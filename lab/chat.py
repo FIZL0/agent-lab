@@ -464,6 +464,22 @@ class Chat:
         text = f'\n\x1b[1m●\x1b[0m {CONTROL.sub("", full).strip()}\n' if full else f'  \x1b[2m⎿ {short}\x1b[0m\n'
         self.write_log(text)
 
+    def mark(self, what: str) -> None:
+        """F49a: one moment of this turn (the agent start, its first event, a tool call, the edit), in seconds since
+        the turn began; written to the log at once and shown under the agent's answer (timing_line())."""
+        t0 = getattr(self, 'turn_t0', None)
+        if t0 is None:
+            return
+        secs = round(time.monotonic() - t0, 1)
+        with self.lock:
+            self.clock = getattr(self, 'clock', []) + [(what, secs)]
+        self.write_log(f'  \x1b[2m⏱ {secs:.1f}s {what}\x1b[0m\n')
+
+    def timing_line(self) -> str:
+        """The turn's timing as one line, e.g. '⏱ agent started 0.1s · first event 2.0s · Edit 4.2s · edit 9.0s'."""
+        got = list(getattr(self, 'clock', []))
+        return ('⏱ ' + ' · '.join(f'{w} {s:.1f}s' for w, s in got)) if got else ''
+
     def write_log(self, text: str) -> None:
         try:
             self.log().parent.mkdir(parents=True, exist_ok=True)
@@ -510,6 +526,7 @@ class Chat:
                 if not e.get('parent_tool_use_id'):  # its own words, not a helper's
                     got['said'] = b['text'].strip()
             elif b.get('type') == 'tool_use':
+                self.mark(str(b.get('name') or 'tool'))
                 self.step(step_words(str(b.get('name') or ''), b.get('input')))
 
     def run_agent(self, ask: str, wt: Path) -> tuple[int, str, str, bool]:
@@ -523,8 +540,14 @@ class Chat:
                                     env=agent_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                     text=True, encoding='utf-8', errors='replace')
 
+            self.mark('agent started')
+
             def read() -> None:
+                first = True
                 for line in proc.stdout:
+                    if first:
+                        first = False
+                        self.mark('first event')
                     self.heard(line, got, stream)
 
             t = threading.Thread(target=read, name='lab-agent-out', daemon=True)
@@ -536,6 +559,7 @@ class Chat:
                 late = True
                 proc.kill()
                 proc.wait()
+            self.mark('agent done')
             t.join(5)  # not for ever: something the agent left running may hold its output open
             err.seek(0)
             why = err.read().decode('utf-8', 'replace').strip()
@@ -597,6 +621,7 @@ class Chat:
                         self.busy = False
                         return
                     self.since, self.steps = time.time(), []
+                    self.clock, self.turn_t0 = [], time.monotonic()
                 if turned:  # a queued message comes next: let the frame show the last turn's edits first
                     time.sleep(3 * server.LOOK)
                 turned = self.editing = True
@@ -615,7 +640,11 @@ class Chat:
                         self.session = ''
                     if code and why:  # a failed turn says why, beside what it said
                         out = (out + '\n\n' if out else '') + why[-2000:]
-                    self.add('agent', out or '(no answer)', **self.turn_changes(before, asks))
+                    more = self.turn_changes(before, asks)
+                    if more:
+                        self.mark('edit')
+                    timing = self.timing_line()
+                    self.add('agent', out or '(no answer)', timing=timing, **more)
                 except Exception as e:  # shown in the chat, the lab goes on
                     self.add('lab', f'The agent did not run: {e}', **self.turn_changes(before, asks))
                 finally:
