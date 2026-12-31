@@ -628,6 +628,25 @@ try:
                         env={**os.environ, 'PATH': f'{_sb}:{os.environ["PATH"]}'})
     check(bool(_sid) and f'--resume {_sid}' in _r.stdout,
           f'the terminal resumes the Say turns by session id: {_r.stdout!r}')
+    # F49c: a small ask runs on the fast model at low effort; a bigger one, or with the setting off, keeps the default
+    _lines = [ln for ln in _said.splitlines() if ln.startswith('-p ')]
+    check(len(_lines) == 2 and all('--model haiku --effort low' in ln for ln in _lines), f'small asks run on the fast model at low effort: {_lines!r}')
+    _log.write_text('')
+    _sc.say('Redesign the whole page with a new header, a footer and three columns of cards', wait=True)
+    check('--model' not in _log.read_text() and '--effort' not in _log.read_text(),
+          f'a bigger ask keeps the default model: {_log.read_text()!r}')
+    _sc.fast = False
+    _log.write_text('')
+    _sc.say('two', wait=True)
+    check('--model' not in _log.read_text(), f'with fast off, a small ask keeps the default model: {_log.read_text()!r}')
+    _sc.fast = True
+    check(_sc.size_args(['Say Hi'], attached=True) == [], 'an ask with a picture or file keeps the default model')
+    check(_sc.size_args(['a', 'b']) == [], 'several asks in one turn keep the default model')
+    check(C.Chat(_sp, root=_sb, agent=['echo']).size_args(['hi']) == [], 'a non-claude agent gets no model flags')
+    check(C.Chat(_sp, root=_sb, agent=['claude', '-p', '--model', 'opus']).size_args(['hi']) == [],
+          'an agent that names its own model keeps it')
+    check(C.small_ask('Change the title to Hello') and not C.small_ask('one\ntwo') and not C.small_ask(''),
+          'small_ask: one short line is small')
 finally:
     shutil.rmtree(_sb, ignore_errors=True)
 

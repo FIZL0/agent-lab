@@ -78,6 +78,18 @@ def agent_env() -> dict:
 
 
 TURN = 1800  # s an agent's turn may take
+# F49c: a small ask (a few words, no pictures or files) runs on a fast model at low effort, so a one-word text change
+# lands in seconds; a bigger ask keeps the agent's default model and effort. Chat.fast turns it off (--no-fast).
+FAST = ['--model', 'haiku', '--effort', 'low']
+SMALL_WORDS = 25  # at most this many words, on one line, is a small ask
+BIG_HINTS = re.compile(r'\b(redesign|refactor|rewrite|layout|all|every|new (page|screen|section|feature)|add a)\b', re.I)
+
+
+def small_ask(said: str, pictures: bool = False) -> bool:
+    """F49c: whether what the person said is a small change (a word, a colour), fine for the fast model."""
+    text = said.strip()
+    return (bool(text) and not pictures and '\n' not in text and len(text.split()) <= SMALL_WORDS
+            and not BIG_HINTS.search(text))
 STREAM = ['--output-format', 'stream-json', '--verbose']  # a claude agent's events, one JSON object a line
 CONTROL = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]')  # not for a terminal: the agent's words are text
 
@@ -350,6 +362,8 @@ class Chat:
         # B22: the Say turns are one claude session of a known id, which the terminal resumes (`--continue` lists no
         # `claude -p` sessions); empty until the first turn ran
         self.session = ''
+        self.fast = True  # F49c: small asks run on a fast model at low effort
+        self.size: list[str] = []  # the turn's model flags: FAST for a small ask, none for a bigger one
         self.since = 0.0  # when the turn at work started
         self.steps: list[str] = []  # what its agent did so far, a few words each
         if self.worktree is not None:
@@ -625,6 +639,14 @@ class Chat:
                 self.mark(str(b.get('name') or 'tool'))
                 self.step(step_words(str(b.get('name') or ''), b.get('input')))
 
+    def size_args(self, asks: list[str], attached: bool = False) -> list[str]:
+        """F49c: a claude agent's model flags for a turn: FAST for one small ask (setting on, the agent names no model
+        of its own), else none, so the default model and effort stay."""
+        if (not self.fast or not self.claude() or len(asks) != 1 or attached
+                or any(str(a).startswith(('--model', '--effort')) for a in self.agent)):
+            return []
+        return list(FAST) if small_ask(asks[0]) else []
+
     def run_agent(self, ask: str, wt: Path) -> tuple[int, str, str, bool]:
         """One agent turn in wt: (its exit code, its answer, what it said on stderr, whether it ran out of time).
         A claude agent is asked for its events, so the chat and the terminal show its work while it runs."""
@@ -632,7 +654,7 @@ class Chat:
                   not any(str(a).startswith('--output-format') for a in self.agent))
         got: dict = {'plain': []}
         with tempfile.TemporaryFile() as err:
-            proc = subprocess.Popen(self.agent + (STREAM if stream else []) + self.session_args() + [ask], cwd=wt,
+            proc = subprocess.Popen(self.agent + (STREAM if stream else []) + self.size + self.session_args() + [ask], cwd=wt,
                                     env=agent_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                     text=True, encoding='utf-8', errors='replace')
 
@@ -727,6 +749,8 @@ class Chat:
                     before = self.tree()
                     self.write_log('\n\x1b[7m You \x1b[0m ' + CONTROL.sub('', '\n'.join(asks)).strip() + '\n')
                     tmux_end(wt)  # one claude at a time on the session: the terminal opens it again after this turn
+                    self.size = self.size_args(asks, any(t.startswith(('A picture the person', 'A file the person'))
+                                                         for t in taps))
                     first, ask = not self.session, self.prompt('\n'.join(asks), taps)
                     code, out, why, late = self.run_agent(ask, wt)
                     if code and not first and 'No conversation found' in out + why:  # its session is gone: a new one
@@ -1144,9 +1168,13 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--bind', default='127.0.0.1')
     ap.add_argument('--token', default=server.TOKEN)
     ap.add_argument('--agent', default=shlex.join(AGENT), help='the agent command; the prompt goes last')
+    ap.add_argument('--no-fast', dest='fast', action='store_false',
+                    help='run every ask on the default model (small asks use a fast model at low effort otherwise)')
     a = ap.parse_args(argv)
     adapter = load(a.adapter)
-    srv, _ = serve(adapter, a.port, a.bind, a.token, Chat(adapter, agent=shlex.split(a.agent)), vary=True)
+    chat = Chat(adapter, agent=shlex.split(a.agent))
+    chat.fast = a.fast
+    srv, _ = serve(adapter, a.port, a.bind, a.token, chat, vary=True)
     print(f'lab chat: http://{a.bind}:{srv.server_address[1]}/lab/chat?t={quote(a.token, safe="")}',
           flush=True)
     try:
