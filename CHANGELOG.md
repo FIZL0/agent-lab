@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.2
+
 - Fixed: self-update of a pipx or uv install, whose venv has no pip (T39)
 ## 0.3.1
 
