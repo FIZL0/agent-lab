@@ -53,6 +53,19 @@ def latest_tag(repo: str = REPO) -> str | None:
     return max(tags, key=parse) if tags else None
 
 
+def find_uv() -> str | None:
+    """B24: uv on PATH, or where its installer puts it: a lab started by a service or a launcher may not have
+    ~/.local/bin on its PATH, and then a uv-tool install could never upgrade itself."""
+    found = shutil.which('uv')
+    if found:
+        return found
+    for p in ('~/.local/bin/uv', '~/.cargo/bin/uv'):
+        p = os.path.expanduser(p)
+        if os.access(p, os.X_OK):
+            return p
+    return None
+
+
 def pip_upgrade(tag: str, repo: str = REPO) -> bool:
     """Install that release over the running copy, with the pip of the Python the lab runs on (pipx's or uv's venv).
     Venvs made by uv (uv tool, or pipx on its uv backend) have no pip: those are upgraded with `uv pip` (T39)."""
@@ -60,8 +73,9 @@ def pip_upgrade(tag: str, repo: str = REPO) -> bool:
     try:
         r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--upgrade', spec],
                            capture_output=True, text=True, timeout=900)
-        if r.returncode and 'No module named pip' in (r.stderr or '') and shutil.which('uv'):
-            r = subprocess.run(['uv', 'pip', 'install', '-q', '--upgrade', '--python', sys.executable, spec],
+        uv = find_uv()
+        if r.returncode and 'No module named pip' in (r.stderr or '') and uv:
+            r = subprocess.run([uv, 'pip', 'install', '-q', '--upgrade', '--python', sys.executable, spec],
                                capture_output=True, text=True, timeout=900)
     except (OSError, subprocess.SubprocessError) as e:
         print(f'lab: update to {tag} failed: {e}', file=sys.stderr, flush=True)
@@ -97,7 +111,11 @@ class Updater:
 
     def step(self) -> str:
         """One check: 'none' (up to date or unknown), 'busy' (newer, held back), 'failed', or 'restarted'."""
+        cur = self.current()
         tag = self.newer() or self.waiting
+        # B24: one line per check, so a lab that never updates shows why in its log
+        print(f'lab: update check: installed {cur or "checkout"}, newest release '
+              f'{tag or "none newer" if cur else "not checked"}', file=sys.stderr, flush=True)
         if not tag:
             return 'none'
         if self.busy():
@@ -106,6 +124,7 @@ class Updater:
         self.waiting = None
         print(f'lab: updating to {tag}', flush=True)
         if not self.upgrade(tag):
+            print(f'lab: update to {tag} failed; trying again next check', file=sys.stderr, flush=True)
             return 'failed'
         self.before_restart()
         self.restart()

@@ -104,7 +104,7 @@ def main() -> int:
         ok = update.pip_upgrade('v9.9.9', 'file:///x')
     finally:
         update.subprocess.run, update.shutil.which = real_run, real_which
-    check('no pip: upgrades with uv pip', ok and calls == [sys.executable, 'uv'], calls)
+    check('no pip: upgrades with uv pip', ok and calls == [sys.executable, '/usr/bin/uv'], calls)
 
     print('all ok' if not FAILS else f'{len(FAILS)} failed')
     return 1 if FAILS else 0
