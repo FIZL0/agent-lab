@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -53,10 +54,15 @@ def latest_tag(repo: str = REPO) -> str | None:
 
 
 def pip_upgrade(tag: str, repo: str = REPO) -> bool:
-    """Install that release over the running copy, with the pip of the Python the lab runs on (pipx's or uv's venv)."""
+    """Install that release over the running copy, with the pip of the Python the lab runs on (pipx's or uv's venv).
+    Venvs made by uv (uv tool, or pipx on its uv backend) have no pip: those are upgraded with `uv pip` (T39)."""
+    spec = f'agent-lab @ git+{repo}@{tag}'
     try:
-        r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--upgrade',
-                            f'agent-lab @ git+{repo}@{tag}'], capture_output=True, text=True, timeout=900)
+        r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '--upgrade', spec],
+                           capture_output=True, text=True, timeout=900)
+        if r.returncode and 'No module named pip' in (r.stderr or '') and shutil.which('uv'):
+            r = subprocess.run(['uv', 'pip', 'install', '-q', '--upgrade', '--python', sys.executable, spec],
+                               capture_output=True, text=True, timeout=900)
     except (OSError, subprocess.SubprocessError) as e:
         print(f'lab: update to {tag} failed: {e}', file=sys.stderr, flush=True)
         return False
